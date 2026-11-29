@@ -39,6 +39,7 @@ ANSWER = json.dumps(
         ("unique_combination", "duplicates"),
         ("fresh_within", "late_data"),
         ("unexplained_price_move", "unit_change"),
+        ("implausible_fx_move", "unit_change"),
         ("volume_anomaly", "unknown"),
         ("something_new", "unknown"),
     ],

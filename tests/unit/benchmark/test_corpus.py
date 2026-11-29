@@ -37,8 +37,8 @@ def test_every_feed_covers_every_class_it_can_be_tested_on_with_two_seed_cases_e
     }
 
     assert by_feed["amfi"] == by_feed["nse"] == set(FAULT_CLASSES)
-    # FBIL has no FX plausibility check (LH-087) or calendar (LH-108), so no system could see a
-    # scale change or a missing file there.
+    # FBIL's unit-change cases are not generated yet (LH-121). Without a calendar (LH-108) no
+    # system could see a missing file there.
     assert by_feed["fbil"] == set(FAULT_CLASSES) - {"unit_change"}
     for feed, classes in by_feed.items():
         for fault_class in classes:

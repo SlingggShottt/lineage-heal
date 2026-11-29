@@ -1,12 +1,14 @@
-"""FR-WH-04: domain checks catch implausible price and NAV moves that value checks accept."""
+"""FR-WH-04: domain checks catch price, NAV and exchange rate moves that value checks accept."""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
+import pytest
+
 if TYPE_CHECKING:
-    from conftest import BuildResult, Workspace
+    from conftest import BuildResult, FbilRates, Workspace
 
 PRICES_CHAIN = (
     "brz_meta__raw_file_versions",
@@ -219,3 +221,148 @@ def test_old_nav_dates_are_not_judged(workspace: Workspace) -> None:
 
     assert result.success
     assert result.statuses[NAV_SCALE] == "pass"
+
+
+# --- exchange rate moves -----------------------------------------------------------------
+
+FX_CHAIN = (
+    "brz_meta__raw_file_versions",
+    "brz_fbil__reference_rates",
+    "slv_fbil__reference_rates",
+    "gld_fx_reference_rates",
+)
+FX_SCALE = "slv_fbil__reference_rates_no_change_of_scale"
+FX_BAND = "slv_fbil__reference_rates_no_large_move"
+
+
+def rates(
+    usd: str = "93.0000",
+    gbp: str = "122.0000",
+    eur: str = "102.0000",
+    jpy: str = "58.0000",
+) -> FbilRates:
+    """A day's published rates, near those of late 2026 unless given. The yen is per 100."""
+    return (usd, gbp, eur, jpy)
+
+
+def store_rates(workspace: Workspace, *history: FbilRates) -> list[date]:
+    """Store one FBIL file per day, in order."""
+    stored = days(len(history))
+    for day, published in zip(stored, history, strict=True):
+        workspace.store_fbil(workspace.fbil_table(day, published), trade_date=day)
+    return stored
+
+
+def fx_result(workspace: Workspace, *later: FbilRates) -> BuildResult:
+    """Build after three days at the usual rates and then the given ones, one per day."""
+    store_rates(workspace, rates(), rates(), rates(), *later)
+    return workspace.build(*FX_CHAIN)
+
+
+def test_ordinary_rate_movements_pass_both_tiers(workspace: Workspace) -> None:
+    """Rates 2.9% up or down are just inside the warning.
+
+    The currencies' levels are far apart, so this also fails if one currency is ever compared
+    with another.
+    """
+    result = fx_result(workspace, rates(usd="95.6970", gbp="118.4620", eur="102.9000"))
+
+    assert result.success
+    assert result.statuses[FX_SCALE] == "pass"
+    assert result.statuses[FX_BAND] == "pass"
+
+
+@pytest.mark.parametrize(
+    "published",
+    [
+        pytest.param(rates(jpy="0.5800"), id="the yen quoted per 1 instead of per 100"),
+        pytest.param(rates(usd="9300.0000"), id="a rate a hundred times too large"),
+        pytest.param(rates(usd="122.0000", gbp="93.0000"), id="dollar and pound swapped"),
+        pytest.param(rates(eur="80.5800"), id="a fall of 21 percent"),
+    ],
+)
+def test_a_move_beyond_twenty_percent_fails_and_keeps_it_out_of_gold(
+    workspace: Workspace, published: FbilRates
+) -> None:
+    result = fx_result(workspace, published)
+
+    assert result.failed() == {FX_SCALE}
+    assert result.statuses[FX_BAND] == "warn"
+    assert result.statuses["gld_fx_reference_rates"] == "skipped"
+
+
+@pytest.mark.parametrize(
+    "published",
+    [
+        pytest.param(rates(jpy="60.7840"), id="as large as the yen's largest real day, 4.8%"),
+        pytest.param(rates(gbp="118.2180"), id="a fall of 3.1 percent"),
+        pytest.param(rates(usd="110.6700"), id="a rise of 19 percent"),
+        # Why this fault is not caught for certain: these two rates are close to each other.
+        pytest.param(rates(usd="102.0000", eur="93.0000"), id="dollar and euro swapped"),
+    ],
+)
+def test_a_large_but_possible_rate_move_only_warns(
+    workspace: Workspace, published: FbilRates
+) -> None:
+    result = fx_result(workspace, published)
+
+    assert result.success  # a warning does not stop the build
+    assert result.statuses[FX_BAND] == "warn"
+    assert result.statuses[FX_SCALE] == "pass"
+    assert result.statuses["gld_fx_reference_rates"] == "success"
+
+
+def test_a_move_across_a_weekend_is_judged_against_the_friday(workspace: Workspace) -> None:
+    friday, monday = date(2026, 10, 16), date(2026, 10, 19)
+    workspace.store_fbil(workspace.fbil_table(friday, rates()), trade_date=friday)
+    workspace.store_fbil(workspace.fbil_table(monday, rates(jpy="0.5800")), trade_date=monday)
+
+    result = workspace.build(*FX_CHAIN)
+
+    assert result.failed() == {FX_SCALE}
+
+
+def test_a_currencys_first_date_has_nothing_to_be_compared_with(workspace: Workspace) -> None:
+    """A known gap: a wrong unit on the very first stored day passes."""
+    store_rates(workspace, rates(jpy="0.5800"))
+
+    result = workspace.build(*FX_CHAIN)
+
+    assert result.success
+    assert result.statuses[FX_SCALE] == "pass"
+
+
+@pytest.mark.parametrize(("days_wrong", "caught"), [(3, True), (4, False)])
+def test_a_wrong_unit_that_stays_is_caught_only_while_its_first_day_is_recent(
+    workspace: Workspace, days_wrong: int, caught: bool
+) -> None:
+    """A known gap, shared with the price and NAV checks.
+
+    Only the step into the wrong unit is a move, and only the latest three dates are judged.
+    """
+    result = fx_result(workspace, *[rates(jpy="0.5800")] * days_wrong)
+
+    assert result.statuses[FX_SCALE] == ("fail" if caught else "pass")
+
+
+def test_publishing_the_bad_day_correctly_again_clears_the_failure(workspace: Workspace) -> None:
+    """Only a corrected file for the bad day clears it, not a good next day.
+
+    The step back from one bad day is a move too.
+    """
+    early, late = 1_700_000_000.0, 1_700_003_600.0  # only the order of arrival matters
+    stored = days(5)
+    for day in stored:
+        published = rates(jpy="0.5800") if day == stored[1] else rates()
+        workspace.store_fbil(workspace.fbil_table(day, published), trade_date=day, arrived_at=early)
+
+    # The bad day is four dates back; the step back up, three back, still fails.
+    assert workspace.build(*FX_CHAIN).failed() == {FX_SCALE}
+
+    workspace.store_fbil(
+        workspace.fbil_table(stored[1], rates()), trade_date=stored[1], arrived_at=late
+    )
+    result = workspace.build(*FX_CHAIN)
+
+    assert result.success
+    assert result.statuses[FX_SCALE] == "pass"

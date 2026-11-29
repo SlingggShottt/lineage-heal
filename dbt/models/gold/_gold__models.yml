@@ -226,8 +226,9 @@ models:
           - positive
       - name: rate_change_pct
         description: >
-          The rate against the previous rate, in percent. Null for the first date. Plausibility
-          bands on this change are a separate check (LH-087).
+          The rate against the previous rate, in percent. Null for the first date. Limits on a
+          rate's move are checked on slv_fbil__reference_rates (implausible_fx_move), so that a
+          failure keeps the rate out of this table.
 
   - name: gld_market_daily_summary
     description: >

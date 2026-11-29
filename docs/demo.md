@@ -64,7 +64,7 @@ lh ingest amfi --date $D && lh ingest nse --date $D \
   && lh ingest fbil --date $D && dbtb | tail -3
 ```
 
-You should see `Done. PASS=262 WARN=0 ERROR=0`. Reset:
+You should see `Done. PASS=264 WARN=0 ERROR=0`. Reset:
 
 ```bash
 rm -rf .data/demo
@@ -198,7 +198,7 @@ Say any two of these, they are real findings from this project:
 dbtb
 ```
 
-You see `Done. PASS=262 WARN=0 ERROR=0`: sixteen models, a seed and 245 checks, in about five seconds. Say: dbt reads the stored files, drops the blank lines and headings the AMFI report mixes in, matches columns by name, types them, then runs the checks. Prices, NAVs and rates are exact decimals, never floating point.
+You see `Done. PASS=264 WARN=0 ERROR=0`: sixteen models, a seed and 247 checks, in about five seconds. Say: dbt reads the stored files, drops the blank lines and headings the AMFI report mixes in, matches columns by name, types them, then runs the checks. Prices, NAVs and rates are exact decimals, never floating point.
 
 ```bash
 dbts --limit 5 --inline "select nav_date, dayname(nav_date) as day, count(*) as schemes from {{ ref('slv_amfi__nav') }} group by 1, 2 order by 1"
@@ -256,7 +256,7 @@ You see `injected blank-nav (nulls) into amfi/navall 2026-11-25: raw/source=...`
 dbtb
 ```
 
-You see `FAIL 1 not_null_brz_amfi__navall_nav_inr`, `Got 1 result, configured to fail if != 0` and `Done. PASS=221 WARN=0 ERROR=1 SKIP=40`. Say: one missing value in about eight thousand rows, caught by a check. The 40 skipped items are the AMFI silver table, the gold tables that read it, and their checks: the failure stopped everything downstream of it, so the bad value never reaches a number a consumer reads.
+You see `FAIL 1 not_null_brz_amfi__navall_nav_inr`, `Got 1 result, configured to fail if != 0` and `Done. PASS=223 WARN=0 ERROR=1 SKIP=40`. Say: one missing value in about eight thousand rows, caught by a check. The 40 skipped items are the AMFI silver table, the gold tables that read it, and their checks: the failure stopped everything downstream of it, so the bad value never reaches a number a consumer reads.
 
 ```bash
 dbts --limit 5 --inline "select scheme_code, left(scheme_name, 40) as scheme_name, nav_inr, _trade_date, regexp_extract(_source_file, '([0-9a-f]{16})__', 1) as file_version from {{ ref('brz_amfi__navall') }} where nav_inr is null"
@@ -305,7 +305,7 @@ Say: the pipeline, the lakehouse, the agents, the API and the dashboard are buil
 |---|---|
 | Polite loaders for three feeds: AMFI NAVs, three NSE datasets and FBIL's rates (via the RBI archive), with retries and a block stopping a backfill | Cloud storage in use: the R2 code is unit-tested against a fake client but has not run on a real bucket |
 | Write-once, content-addressed raw storage on local disk, and an ingestion log in Postgres | Scheduled runs on GitHub Actions and a deployed copy (the API on Render and the dashboard on Cloudflare Pages) |
-| dbt project: bronze models for five datasets, six silver models (latest version of each day, conformed units and vocabulary, parsed corporate actions, FBIL's rates one row per currency with the yen per unit, a cross-feed par-value check, a calendar), four gold tables (split- and bonus-adjusted prices, NAVs and FBIL's rates each beside their previous value, and a daily summary across equity and funds), and 245 quality checks | A plausibility band on FX rates (LH-087), FBIL's holiday calendar (LH-108), and FX in the daily summary (LH-091) |
+| dbt project: bronze models for five datasets, six silver models (latest version of each day, conformed units and vocabulary, parsed corporate actions, FBIL's rates one row per currency with the yen per unit, a cross-feed par-value check, a calendar), four gold tables (split- and bonus-adjusted prices, NAVs and FBIL's rates each beside their previous value, and a daily summary across equity and funds), and 247 quality checks, among them limits on how far a price, NAV or exchange rate may move | FBIL's holiday calendar (LH-108), and FX in the daily summary (LH-091) |
 | Dagster assets for every dataset and model, with every dbt test as a check, and a record of each run's failure signals | Dagster runs that respect a demo setup (LH-112) |
 | Column-level lineage graph, the Detector, the Investigator with its tools, runbooks and similar-incident retrieval, the Fixer with a path allowlist and a sandbox verifier, drafted issues for faults outside dbt, and the GitHub App client | A live diagnosis that completes on real data (LH-114), pause and resume at review (LH-097), OpenLineage events (LH-037, LH-038) and LangSmith tracing (LH-043) |
 | FastAPI backend with GitHub sign-in, an approver allowlist, sessions and approve and reject endpoints; the GitHub App is set up and signing in works on this machine | A real approval, which needs a published pull request (LH-114), and sign-in through the dashboard's proxy (LH-115) |
