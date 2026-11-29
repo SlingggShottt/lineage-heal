@@ -1,13 +1,13 @@
 # Demo script
 
-A rehearsed run-through of what works today, in about 15 minutes. The data steps (3 to 6) were run for real against the live AMFI, NSE and RBI sites on 26 November 2026, on the files of Wednesday 25 November, the latest complete trading day, and the outputs shown are what you will see for those dates (sizes and counts differ on other dates, see "Picking the dates" and "Things that vary"). The dashboard step (7) shows sample incidents that a command stores for the purpose, and says so on screen.
+A rehearsed run-through of what works today, in about 15 minutes. The data steps (3 to 6) were run for real against the live AMFI, NSE and RBI sites on 29 November 2026, on the files of Wednesday 25 November, and the outputs shown are what you will see for those dates (sizes and counts differ on other dates, see "Picking the dates" and "Things that vary"). The dashboard step (7) shows sample incidents that a command stores for the purpose, and says so on screen.
 
 **What this demo proves:** real public data from three feeds is downloaded politely and stored write-once, a warehouse of three layers checks it, and when a bad file arrives a quality check fails and points to the exact row and file version. The half that reacts to that failure exists too: a lineage graph, agents that diagnose a fault and draft a verified fix, and a dashboard where a person reviews it.
 
 **What it does not show live, and you should say so up front:**
 
-- **A real approval.** GitHub sign-in works on this machine and approvers get Approve and Reject, but approving merges a pull request, and the incidents are samples whose pull request numbers (9001 and 9002) deliberately do not exist. Do not click Approve on stage: it shows an error. A real approval needs a published fix, which waits on a live diagnosis (LH-114).
-- **A live diagnosis by the agents.** Two rehearsals on 26 November reached the models and could not finish: Gemini answered with errors and long delays, and the time budget ran out (LH-114). A storage bug found in the first one is fixed (LH-113). The incidents in step 7 are stored samples. Do not run `lh heal` on stage until LH-114 is settled.
+- **A real approval.** GitHub sign-in works on this machine and approvers get Approve and Reject, but approving merges a pull request, and the incidents are samples whose pull request numbers (9001 and 9002) deliberately do not exist. Do not click Approve on stage: it shows an error. A real approval needs a published fix, which waits on a live diagnosis that is right (LH-124).
+- **A live diagnosis by the agents.** Two rehearsals on 26 November could not finish, because the model providers answered with errors and long delays (LH-114, since fixed). On 29 November a run finished, in 93 seconds and 6 model calls, with Groq alone because no Gemini key was set. Its answer was wrong: for a renamed AMFI column it reported a missing file, for a date it had made up, because the agent is not told which date failed (LH-124). So it drafted a suggestion and no patch. The incidents in step 7 are stored samples. Do not run `lh heal` on stage.
 - **Pull requests, the benchmark results and a deployed copy.** Nothing is published from this machine, the full benchmark has not been run, and the demo runs locally (see "Built and not built").
 
 ## Before the day
@@ -54,6 +54,8 @@ Create the demo database, once:
 docker compose exec -T postgres psql -U lineageheal -d postgres -qc "create database lineageheal_demo"
 lh db upgrade
 ```
+
+**Start clean.** If `.data/demo` or the `lineageheal_demo` database is left over from an earlier rehearsal, run the reset block below before anything else: old files change the numbers in this script, and the gap between old and new days raises warnings.
 
 **Dry run once**, then reset, so any problem shows up now and not on stage:
 
@@ -142,7 +144,7 @@ Show the README diagram. Say:
 lh ingest amfi --date $D
 ```
 
-You see one line: `2026-11-25 amfi/navall stored 1124457 bytes raw/source=amfi/dataset=navall/trade_date=2026-11-25/aacb7251edca790a__NAVHistoryReport251126.txt`. It takes about two seconds.
+You see one line: `2026-11-25 amfi/navall stored 1198918 bytes raw/source=amfi/dataset=navall/trade_date=2026-11-25/2ef137bc50f08d07__NAVHistoryReport251126.txt`. It takes a few seconds. AMFI revises its reports, so the size and the hash can differ.
 
 ```bash
 lh ingest nse --date $D
@@ -177,7 +179,7 @@ You see one line per attempt, newest first: `stored`, `unchanged`, `no_data`, wi
 
 Say any two of these, they are real findings from this project:
 
-- **A market holiday still gets an AMFI report, a tiny one.** Tuesday 24 November was an NSE holiday: NSE and FBIL had no file, but AMFI published 714 schemes against 8,834 the day before and 8,273 the day after. A row-count check that does not know the calendar would call that a 92% fault, so the monitors read the NSE calendar. Show it in step 5.
+- **A market holiday still gets an AMFI report, a tiny one.** Tuesday 24 November was an NSE holiday: NSE and FBIL had no file, but AMFI published 714 schemes against 8,834 the day before and 8,828 the day after. A row-count check that does not know the calendar would call that a 92% fault, so the monitors read the NSE calendar. Show it in step 5.
 - **AMFI corrects past reports.** The 16 October report was 1,190,057 bytes in one download and 1,190,150 in another, and on another day AMFI changed one scheme's plan from blank to "Direct Plan". Past data is not immutable, which is why storage is write-once, and why silver keeps the version that arrived last.
 - **NSE publishes two formats side by side.** The old format was served until 5 July 2024 and UDiFF is available back to January 2024. For 5 July the two files match row for row, so we have a ground-truth pair for the July 2024 change. Show it:
 
@@ -204,7 +206,7 @@ You see `Done. PASS=264 WARN=0 ERROR=0`: sixteen models, a seed and 247 checks, 
 dbts --limit 5 --inline "select nav_date, dayname(nav_date) as day, count(*) as schemes from {{ ref('slv_amfi__nav') }} group by 1, 2 order by 1"
 ```
 
-You see three rows: Monday 8,834 schemes, **Tuesday 714**, Wednesday 8,273. Say: Tuesday was the NSE holiday. The build still passes, because the monitors know from the NSE calendar that a holiday report is small. A half-empty report on a trading day would not match either pattern and would fail.
+You see three rows: Monday 8,834 schemes, **Tuesday 714**, Wednesday 8,828. Say: Tuesday was the NSE holiday. The build still passes, because the monitors know from the NSE calendar that a holiday report is small. A half-empty report on a trading day would not match either pattern and would fail.
 
 ```bash
 dbts --limit 5 --inline "select scheme_code, left(scheme_name, 44) as scheme_name, plan_name, nav_inr, nav_date from {{ ref('brz_amfi__navall') }} where _trade_date = '$D' order by scheme_code"
@@ -278,6 +280,8 @@ You see `FAIL 8835` and a table with two rows: 1 row missing a NAV on 25 Novembe
 
 Say: when a check fails, the failure becomes an incident that a person reviews. These three are stored samples, built from the same tables the agents write to, and the pull request and issue numbers on them are placeholders. Switch to the dashboard tab, `http://localhost:5173`.
 
+The samples are dated from the day you store them, not from `$D`. Stored on Sunday 29 November 2026 they name Friday 27 November, the date used below. On any other day, read each sample's date off the screen, since the three can differ.
+
 **Overview.** Three cards. *Feeds* lists the newest stored file for each dataset, five rows including FBIL, all `ok` for 25 November (this reads the ingestion log you saw in step 3). *Latest run* shows a failed run, a sample: one error and three skipped models. *Open incidents* lists the three samples. Say: this is the screen an on-call engineer opens first.
 
 **Incidents.** The list has filters for status, fault class and feed. You see three incidents: an AMFI schema change and an NSE unit change, each with a fix proposed, and a late-data incident with a suggestion filed.
@@ -289,15 +293,15 @@ Say: when a check fails, the failure becomes an incident that a person reviews. 
 - **Fix.** A dbt patch shown as a side-by-side diff, with the sandbox verdict: it fixed one failing node and broke nothing. The patch only touches files under `dbt/`, and it was built and tested in a sandbox copy of the warehouse before anything was proposed.
 - **Decision.** Signed out, the page is read-only. Signed in as an approver, you also get Approve and Reject. Say: only GitHub accounts on an allowlist can approve or reject, rejection needs a reason, and the server checks that on every request, so hiding a button is not the protection. Do not approve a sample: its pull request does not exist, so it would only show an error.
 
-**Open the second incident, the NSE unit change.** From 24 November the prices arrive in paise: the mean close is 100 times the previous day's, while the row count and the column names are unchanged. Say: this is the fault no basic check sees, because every value is still a valid number. The fix is verified in the sandbox but has no pull request yet.
+**Open the second incident, the NSE unit change.** From 27 November the prices arrive in paise: the mean close is 100 times the previous day's, while the row count and the column names are unchanged. Say: this is the fault no basic check sees, because every value is still a valid number. The fix is verified in the sandbox but has no pull request yet.
 
-**Open the third incident, the late file.** AMFI publishes every day, 23 November was a Monday, and both download attempts ended in HTTP 503, so no file was ever stored. Say: the cause is outside the dbt project, so the system does not open a pull request. It files an issue with a suggested command, `uv run lineageheal ingest amfi --date 2026-11-23`, because the fixer may only change dbt files.
+**Open the third incident, the late file.** AMFI publishes every day, 27 November was a Friday, and both download attempts ended in HTTP 503, so no file was ever stored. Say: the cause is outside the dbt project, so the system does not open a pull request. It files an issue with a suggested command, `uv run lineageheal ingest amfi --date 2026-11-27`, because the fixer may only change dbt files.
 
 **Runbooks.** Five short procedures, one per fault class: nulls, duplicates, schema drift, unit change and late data. Say: the Investigator retrieves these, and similar past incidents, while it works.
 
 ### 8. What exists, what is next, and questions (1.5 min)
 
-Say: the pipeline, the lakehouse, the agents, the API and the dashboard are built and tested. What is left is proving it: a benchmark of 100 injected faults against a rule-based baseline and a plain language model, including the real July 2024 NSE change as a held-out case, then deployment and the write-up. Be direct about the two things found while preparing this demo: a live diagnosis does not finish yet because the model providers answer with errors and long delays (logged), and Dagster runs ignore a demo setup (also logged). A storage bug found on the way has been fixed.
+Say: the pipeline, the lakehouse, the agents, the API and the dashboard are built and tested. What is left is proving it: a benchmark of 105 injected faults against a rule-based baseline and a plain language model, including the real July 2024 NSE change as a held-out case, then deployment and the write-up. Be direct about two open problems: a live diagnosis now finishes, but the one run since the fix for slow providers reached the wrong answer, because the agent is not told which date failed (LH-124), and Dagster runs ignore a demo setup (LH-112). It is also why a person approves every fix.
 
 ## Built and not built
 
@@ -307,15 +311,15 @@ Say: the pipeline, the lakehouse, the agents, the API and the dashboard are buil
 | Write-once, content-addressed raw storage on local disk, and an ingestion log in Postgres | Scheduled runs on GitHub Actions and a deployed copy (the API on Render and the dashboard on Cloudflare Pages) |
 | dbt project: bronze models for five datasets, six silver models (latest version of each day, conformed units and vocabulary, parsed corporate actions, FBIL's rates one row per currency with the yen per unit, a cross-feed par-value check, a calendar), four gold tables (split- and bonus-adjusted prices, NAVs and FBIL's rates each beside their previous value, and a daily summary across equity and funds), and 247 quality checks, among them limits on how far a price, NAV or exchange rate may move | FBIL's holiday calendar (LH-108), and FX in the daily summary (LH-091) |
 | Dagster assets for every dataset and model, with every dbt test as a check, and a record of each run's failure signals | Dagster runs that respect a demo setup (LH-112) |
-| Column-level lineage graph, the Detector, the Investigator with its tools, runbooks and similar-incident retrieval, the Fixer with a path allowlist and a sandbox verifier, drafted issues for faults outside dbt, and the GitHub App client | A live diagnosis that completes on real data (LH-114), pause and resume at review (LH-097), OpenLineage events (LH-037, LH-038) and LangSmith tracing (LH-043) |
-| FastAPI backend with GitHub sign-in, an approver allowlist, sessions and approve and reject endpoints; the GitHub App is set up and signing in works on this machine | A real approval, which needs a published pull request (LH-114), and sign-in through the dashboard's proxy (LH-115) |
+| Column-level lineage graph, the Detector, the Investigator with its tools, runbooks and similar-incident retrieval, the Fixer with a path allowlist and a sandbox verifier, drafted issues for faults outside dbt, and the GitHub App client | A live diagnosis that reaches the right answer on real data (LH-124), pause and resume at review (LH-097), OpenLineage events (LH-037, LH-038) and LangSmith tracing (LH-043) |
+| FastAPI backend with GitHub sign-in, an approver allowlist, sessions and approve and reject endpoints; the GitHub App is set up and signing in works on this machine; sign-in through the dashboard's proxy is fixed, though not yet tried in a real browser | A real approval, which needs a published pull request (LH-124) |
 | Dashboard: overview, incident list with filters, incident page with root cause, lineage graph and side-by-side diff, approve and reject controls, and runbooks | The benchmark screen (LH-075) and a browser end-to-end test (LH-077) |
 | Benchmark foundations: a corpus of 105 faults over all three feeds with seed and test splits, their injectors, a resumable runner, both baselines, LineageHeal as a benchmark system, the July 2024 replay cases, scoring with a report, and publishing results to the API | The full run and its results (LH-074), the benchmark workflow (LH-073) and the dashboard screen (LH-075) |
-| CI on every pull request, and about 1,800 automated tests: 1,395 Python, 222 dbt scenarios, 166 for the dashboard and 21 against a real Postgres | The dashboard's tests in CI (LH-099) and secret scanning over a diff in CI (LH-081) |
+| CI on every pull request, with a secret scan of the new commits, and about 1,950 automated tests: 1,521 Python, 243 dbt scenarios, 166 for the dashboard and 22 against a real Postgres | The dashboard's tests in CI (LH-099) |
 
 ## Likely questions
 
-**Where are the agents?** Built and tested with recorded and fake model responses, so the tests never call a real model. A live run with real keys reached the models twice on 26 November and did not finish: Gemini answered with errors and long delays and the time budget ran out (LH-114). A storage bug found in the first run is fixed (LH-113). The incidents in the dashboard are stored samples.
+**Where are the agents?** Built and tested with recorded and fake model responses, so the tests never call a real model. Live runs: two on 26 November did not finish (provider errors and delays, since fixed in LH-114, and a storage bug, fixed in LH-113). One on 29 November finished in 93 seconds, but its answer was wrong: the agent is not told which date failed, made one up and blamed a missing file (LH-124). The incidents in the dashboard are stored samples.
 
 **How is this different from data-observability tools?** They detect and alert. This project aims to diagnose through lineage and to propose a verified, reviewable fix.
 
@@ -354,7 +358,7 @@ Say: the pipeline, the lakehouse, the agents, the API and the dashboard are buil
 
 ## Things that vary
 
-- AMFI republishes reports, so byte sizes and row counts (8,8xx on a trading day) can differ by a few between runs. The shape of the output does not change.
+- AMFI republishes reports, so byte sizes and row counts differ between runs, and a report fetched soon after its day can still lack hundreds of schemes: 25 November had 8,273 on 26 November and 8,828 on 29 November. The shape of the output does not change.
 - The file-version hashes in the diagnosis tables are different every time.
 - On another date the prices, rates and corporate actions all differ, and there may be a split to show instead of the rights issue.
 - The first `dbt` command in a session is slower than the rest, and the first model call of a session can take most of a minute.
