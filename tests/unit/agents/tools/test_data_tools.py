@@ -224,3 +224,107 @@ def test_every_data_tool_is_registered_with_a_strict_schema(data_registry: ToolR
         if spec["name"] in names:
             assert spec["parameters"]["additionalProperties"] is False
     assert json.dumps(data_registry.specifications())
+
+
+# --- the dates a model holds (LH-124) ----------------------------------------------------------
+
+
+def make_table(warehouse: Warehouse, columns: str, rows: str, *, name: str = "extra") -> None:
+    connection = duckdb.connect(str(warehouse._path))  # the reader itself opens read-only
+    connection.execute(f"create table silver.{name} ({columns})")
+    connection.execute(f"insert into silver.{name} values {rows}")  # noqa: S608 - test data
+    connection.close()
+
+
+def test_the_dates_of_a_model_come_newest_first_with_their_row_counts(
+    data_registry: ToolRegistry,
+) -> None:
+    result = data_registry.call("get_data_dates", {"model": "slv_amfi__nav"})
+
+    assert result.ok
+    assert result.payload["date_column"] == "nav_date"
+    assert result.payload["dates_in_table"] == 2
+    assert result.payload["dates"] == [
+        {"date": "2026-10-16", "rows": 2},
+        {"date": "2026-10-15", "rows": 3},
+    ]
+
+
+def test_dates_with_blanks_in_the_failing_column_come_first(data_registry: ToolRegistry) -> None:
+    result = data_registry.call("get_data_dates", {"model": "slv_amfi__nav", "column": "nav_inr"})
+
+    assert result.payload["dates"] == [
+        {"date": "2026-10-15", "rows": 3, "blank": 1},
+        {"date": "2026-10-16", "rows": 2, "blank": 0},
+    ]
+
+
+def test_the_dates_lead_the_answer_so_they_survive_being_cut_short(
+    data_registry: ToolRegistry,
+) -> None:
+    result = data_registry.call("get_data_dates", {"model": "slv_amfi__nav", "column": "nav_inr"})
+
+    assert next(iter(result.payload)) == "dates"
+
+
+def test_a_bronze_model_is_dated_by_its_files_and_counts_each_days_versions(
+    data_registry: ToolRegistry, warehouse: Warehouse
+) -> None:
+    """The date inside the file may be what is broken; the file's own trade date cannot be."""
+    make_table(
+        warehouse,
+        "nav_date date, nav_inr decimal(18,4), _trade_date date, _source_file varchar",
+        "(null, 1, date '2026-10-16', 'first'), (null, null, date '2026-10-16', 'second'),"
+        " (null, 1, date '2026-10-15', 'older')",
+    )
+
+    result = data_registry.call("get_data_dates", {"model": "extra", "column": "nav_inr"})
+
+    assert result.payload["date_column"] == "_trade_date"
+    assert result.payload["dates"] == [
+        {"date": "2026-10-16", "rows": 2, "blank": 1, "files": 2},
+        {"date": "2026-10-15", "rows": 1, "blank": 0, "files": 1},
+    ]
+
+
+@pytest.mark.parametrize("column", ["rate_date", "as_of_date", "summary_date"])
+def test_the_other_layers_date_columns_are_recognised(
+    data_registry: ToolRegistry, warehouse: Warehouse, column: str
+) -> None:
+    make_table(warehouse, f"{column} date", "(date '2026-10-15')")
+
+    result = data_registry.call("get_data_dates", {"model": "extra"})
+
+    assert result.payload["date_column"] == column
+
+
+def test_only_the_first_dates_are_listed_and_the_rest_are_counted(
+    data_registry: ToolRegistry, warehouse: Warehouse
+) -> None:
+    rows = ", ".join(f"(date '2026-09-{day:02d}')" for day in range(1, 26))
+    make_table(warehouse, "price_date date", rows)
+
+    result = data_registry.call("get_data_dates", {"model": "extra"})
+
+    assert [d["date"] for d in result.payload["dates"]][:2] == ["2026-09-25", "2026-09-24"]
+    assert len(result.payload["dates"]) == 10
+    assert result.payload["dates_in_table"] == 25
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"model": "nothing_here"}, "no table named"),
+        ({"model": "slv_amfi__nav", "column": "nope"}, "has no column 'nope'"),
+        ({"model": "extra"}, "has no date column"),
+    ],
+)
+def test_the_dates_lookup_answers_with_an_error_it_can_act_on(
+    data_registry: ToolRegistry, warehouse: Warehouse, arguments: dict[str, str], message: str
+) -> None:
+    make_table(warehouse, "symbol varchar", "('ABC')")
+
+    result = data_registry.call("get_data_dates", arguments)
+
+    assert not result.ok
+    assert message in result.content

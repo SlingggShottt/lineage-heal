@@ -2,7 +2,9 @@
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 
+import duckdb
 import pytest
 from investigator_scripts import (
     BRONZE_NODE,
@@ -17,6 +19,7 @@ from investigator_scripts import (
 from lineageheal.agents.detector.classify import Verdict
 from lineageheal.agents.detector.grouping import SignalGroup
 from lineageheal.agents.investigator import Budget, InvestigationStatus
+from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.llm.types import LLMError
 
 
@@ -29,8 +32,8 @@ def test_the_search_gathers_evidence_and_concludes(group: SignalGroup, verdict: 
     investigator, provider = build(
         [
             lineage_call(),
-            supports(4, RAW_NODE, confidence=0.7, action="conclude"),
-            conclusion(evidence_ids=[4, 3]),
+            supports(5, RAW_NODE, confidence=0.7, action="conclude"),
+            conclusion(evidence_ids=[5, 3]),
         ]
     )
 
@@ -40,16 +43,42 @@ def test_the_search_gathers_evidence_and_concludes(group: SignalGroup, verdict: 
     assert result.conclusion is not None
     assert result.conclusion.root_cause_node == RAW_NODE
     assert result.llm_calls == 3
-    # Seeded without a model: knowledge, the failing check, the lineage above the failure.
-    assert [e.tool for e in result.evidence[:3]] == [
+    # Seeded without a model: knowledge, the failing check, the lineage above the failure and the
+    # dates the failing model holds.
+    assert [e.tool for e in result.evidence[:4]] == [
         "search_knowledge",
         "get_test_failure",
         "get_lineage",
+        "get_data_dates",
     ]
-    assert result.evidence[3].verdict == "supports"
-    assert result.prompt_ids == ["investigator.step.v1", "investigator.conclude.v1"]
+    assert result.evidence[4].verdict == "supports"
+    assert result.prompt_ids == ["investigator.step.v2", "investigator.conclude.v1"]
     assert set(result.model_ids) == set(result.prompt_ids)
     assert "Evidence so far" in provider.requests[0].prompt
+
+
+def test_the_model_sees_real_dates_and_is_told_not_to_make_one_up_before_its_first_choice(
+    group: SignalGroup, verdict: Verdict, tmp_path: Path
+) -> None:
+    """Without them it invented a date, found no file for it and reported it missing (LH-124)."""
+    database = tmp_path / "w.duckdb"
+    connection = duckdb.connect(str(database))
+    connection.execute("create schema silver")
+    connection.execute("create table silver.slv_amfi__nav (nav_date date, nav_inr decimal(18,4))")
+    connection.execute(
+        "insert into silver.slv_amfi__nav values (date '2026-10-14', 10), (date '2026-10-15', null)"
+    )
+    connection.close()
+    investigator, provider = build(
+        [step(action="conclude"), conclusion()], warehouse=Warehouse(database)
+    )
+
+    result = investigator.investigate(group, verdict)
+
+    assert result.evidence[3].ok
+    first_prompt = provider.requests[0].prompt
+    assert '{"date":"2026-10-15","rows":1,"blank":1}' in first_prompt.replace(" ", "")
+    assert "Never guess or make up a date" in first_prompt
 
 
 def test_two_findings_at_the_threshold_end_the_search_without_another_tool_call(
@@ -59,16 +88,16 @@ def test_two_findings_at_the_threshold_end_the_search_without_another_tool_call(
         [
             supports(3, RAW_NODE, confidence=0.5, tool="get_lineage",
                      arguments={"node": BRONZE_NODE, "direction": "upstream"}),
-            supports(4, RAW_NODE, confidence=0.9, tool="get_lineage",
+            supports(5, RAW_NODE, confidence=0.9, tool="get_lineage",
                      arguments={"node": FAILING_NODE, "direction": "upstream"}),
-            conclusion(evidence_ids=[3, 4]),
+            conclusion(evidence_ids=[3, 5]),
         ]
     )  # fmt: skip
 
     result = investigator.investigate(group, verdict)
 
     assert result.status is InvestigationStatus.CONCLUDED
-    assert len(result.evidence) == 4  # the second step's own tool call never ran
+    assert len(result.evidence) == 5  # the second step's own tool call never ran
     assert result.llm_calls == 3
 
 
@@ -104,7 +133,7 @@ def test_running_out_of_time_stops_before_asking_the_model(
 
     assert result.status is InvestigationStatus.BUDGET_EXHAUSTED
     assert provider.requests == []
-    assert len(result.evidence) == 3  # the seed evidence survives
+    assert len(result.evidence) == 4  # the seed evidence survives
     assert any("time limit" in note for note in result.notes)
 
 
@@ -116,7 +145,7 @@ def test_an_unreachable_model_keeps_the_evidence_and_reports_an_exhausted_search
     result = investigator.investigate(group, verdict)
 
     assert result.status is InvestigationStatus.BUDGET_EXHAUSTED
-    assert len(result.evidence) == 3
+    assert len(result.evidence) == 4
     assert any("could not be reached" in note for note in result.notes)
 
 
@@ -133,7 +162,7 @@ def test_a_tool_the_model_invents_becomes_an_error_result_and_the_search_goes_on
 
     result = investigator.investigate(group, verdict)
 
-    invented = result.evidence[3]
+    invented = result.evidence[4]
     assert (invented.tool, invented.ok) == ("drop_table", False)
     assert "No tool named that" in invented.payload["error"]
     assert result.status is InvestigationStatus.CONCLUDED
@@ -144,7 +173,7 @@ def test_a_repeated_call_is_skipped_and_noted(group: SignalGroup, verdict: Verdi
 
     result = investigator.investigate(group, verdict)
 
-    assert len(result.evidence) == 4
+    assert len(result.evidence) == 5
     assert any("Skipped a repeat" in note for note in result.notes)
 
 

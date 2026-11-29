@@ -28,6 +28,7 @@ MAX_SAMPLE_ROWS = 10
 MAX_SAMPLE_COLUMNS = 20
 MAX_VALUE_CHARACTERS = 200
 MAX_COLUMNS_LISTED = 200
+MAX_DATES = 10
 
 
 def _reader(context: ToolContext) -> RawFileReader:
@@ -40,6 +41,31 @@ def _warehouse(context: ToolContext) -> Warehouse:
     if context.warehouse is None:
         raise ToolError("No warehouse is available to read data from")
     return context.warehouse
+
+
+class DataDatesArguments(ToolArguments):
+    """A model, and optionally the column whose blanks to count."""
+
+    model: str = Field(pattern=NAME, description="A dbt model, for example 'brz_amfi__navall'.")
+    column: str | None = Field(
+        default=None,
+        pattern=NAME,
+        description="Count this column's blank values per date; dates that have any come first.",
+    )
+
+
+def get_data_dates(context: ToolContext, args: DataDatesArguments) -> Payload:
+    """The dates a model holds, with each date's rows, blanks in a column and files."""
+    warehouse = _warehouse(context)
+    found = warehouse.dates(warehouse.table(args.model), args.column, MAX_DATES)
+    # The dates come first so they are still there when older evidence is shown cut short.
+    return {
+        "dates": found["dates"],
+        "model": args.model,
+        "column": args.column,
+        "date_column": found["date_column"],
+        "dates_in_table": found["dates_in_table"],
+    }
 
 
 class RawFileArguments(ToolArguments):
@@ -238,6 +264,14 @@ def get_corporate_actions(context: ToolContext, args: GetCorporateActionsArgumen
 
 
 DATA_TOOLS = (
+    Tool(
+        "get_data_dates",
+        "List the dates a model holds with each date's row count and, for a column, its blank "
+        "count (dates with blanks first). Use it to find real dates before asking about a file, "
+        "a log or a day.",
+        DataDatesArguments,
+        get_data_dates,
+    ),
     Tool(
         "get_raw_schema",
         "List the column names of the latest stored raw file for a feed and trade date, exactly "

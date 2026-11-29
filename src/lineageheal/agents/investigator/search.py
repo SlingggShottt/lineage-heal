@@ -1,8 +1,8 @@
 """What the Investigator looks at first, and which nodes it considers next.
 
 The opening evidence needs no model: the incident's own failing checks, similar past
-knowledge and the lineage above the failure. After that a model chooses, but only among nodes
-this module offers, so the search stays on the graph.
+knowledge, the lineage above the failure and the dates the failing model holds. After that a
+model chooses, but only among nodes this module offers, so the search stays on the graph.
 """
 
 from __future__ import annotations
@@ -39,7 +39,25 @@ def seed_calls(group: SignalGroup, verdict: Verdict) -> list[tuple[str, dict[str
                 {"node": group.root_node, "direction": "upstream", "depth": SEED_LINEAGE_DEPTH},
             )
         )
+    dates = _dates_call(group)
+    if dates is not None:
+        calls.append(dates)
     return calls
+
+
+def _dates_call(group: SignalGroup) -> tuple[str, dict[str, Any]] | None:
+    """Look up which dates the failing model holds.
+
+    Several tools take a date, and nothing else tells a model which dates exist: without this one
+    it invented a date, found no file for it and concluded the file was missing (LH-124).
+    """
+    for signal in group.signals:
+        if signal.model is not None:
+            arguments: dict[str, Any] = {"model": signal.model}
+            if signal.column is not None:
+                arguments["column"] = signal.column
+            return "get_data_dates", arguments
+    return None
 
 
 def _call_for(signal: Signal) -> tuple[str, dict[str, Any]] | None:

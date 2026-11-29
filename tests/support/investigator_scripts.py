@@ -7,6 +7,7 @@ from detector_graphs import RUN_AT, market_graph
 
 from lineageheal.agents.investigator import Budget, Investigator
 from lineageheal.agents.tools import ToolContext, build_registry
+from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.core.signals import RunSummary
 from lineageheal.lineage.service import LineageService
 from lineageheal.llm.client import Endpoint, LLMClient
@@ -53,6 +54,7 @@ def build(
     *,
     budget: Budget | None = None,
     clock: Any = None,
+    warehouse: Warehouse | None = None,
 ) -> tuple[Investigator, FakeProvider]:
     """An investigator whose model replays `script`, and the provider to inspect afterwards."""
     provider = FakeProvider("gemini", script)
@@ -61,7 +63,10 @@ def build(
     )
     lineage = LineageService(market_graph())
     summary = RunSummary(run_id="r1", generated_at=RUN_AT, counts={}, signals=())
-    tools = build_registry(ToolContext(lineage=lineage, manifest={"nodes": {}}, summary=summary))
+    context = ToolContext(
+        lineage=lineage, manifest={"nodes": {}}, summary=summary, warehouse=warehouse
+    )
+    tools = build_registry(context)
     kwargs: dict[str, Any] = {} if clock is None else {"clock": clock}
     investigator = Investigator(
         client, tools, lineage, budget=budget or Budget(12, 120.0, 0.8), **kwargs

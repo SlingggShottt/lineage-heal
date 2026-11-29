@@ -383,7 +383,7 @@ The dbt project lives in `dbt/`. Its profile has four targets: `dev` (local Duck
 
 **Node identity:** `<dataset>.<column>`, where dataset is either `raw.<source>.<dataset>` or a dbt model or seed name, e.g. `raw.nse.cm_bhavcopy.ClsPric` or `slv_nse__equity_eod.close_price_inr`. Every table also has a row-set node `<table>.*`.
 
-**Known limits:** a `JOIN ... USING` column is not yet traced as a filter edge, and a bronze model reading two raw sources falls back to `inferred`.
+**Known limits:** a `JOIN ... USING` column is not yet traced as a filter edge, and a bronze model reading two raw sources falls back to `inferred`. Step 3 works only for AMFI today. The NSE and FBIL bronze models select `* exclude (trade_date)` from the file, and the tracer, which is not told the file's columns, ends at the file's row-set node `raw.<source>.<dataset>.*` without marking the edge `inferred`, so no raw column of those feeds is connected (LH-127).
 
 ### 7.3 Traversal
 
@@ -443,17 +443,23 @@ Mostly deterministic, so its behaviour is predictable and testable:
 
 A **lineage-guided search** (`agents/investigator/`, LH-050, D-51), a plain class that the LangGraph graph wraps (LH-051).
 
-1. **Seed, no model.** Similar knowledge, the failing checks (or the ingestion log for a failed download) and the lineage four edges above the failure, as numbered evidence.
+1. **Seed, no model.** Similar knowledge, the failing checks (or the ingestion log for a failed download), the lineage four edges above the failure and the dates the failing model holds, as numbered evidence.
 2. **Loop.** A model sees the evidence (the newest in full, older ones short, every value delimited) and the **frontier**: unrefuted nodes at or above the failing node, nearest first, with raw file nodes always offered. It returns a structured step: an assessment of the newest evidence (supports, refutes or unclear for one node), its leading node and confidence, and either one registered tool call or `conclude`. A refuted node leaves the frontier; a repeated call is skipped; an invented tool is an error result.
 3. **Stop** when the model concludes, or its leading node reaches the confidence threshold (default 0.8) with two supporting findings, or the budget runs out.
 4. **Conclude.** A final call gives the root-cause node, fault class, explanation, evidence ids, confidence, up to three alternatives and the fix location (FR-INV-04, FR-INV-06). It is checked: the node must be in the graph (one correction is allowed, the only way to pass the call limit), cited evidence must exist, confidence is capped at 0.3 with no evidence and 0.6 with fewer than two supporting findings, alternatives naming unknown nodes are dropped, and late data is always `external`.
 5. **Budget** (FR-INV-05): `INVESTIGATOR_MAX_LLM_CALLS` (12, one kept for the answer) and `INVESTIGATOR_MAX_SECONDS` (120). Reaching either, or an unreachable model, ends the search as `budget_exhausted` with the evidence and the best guess so far, never an answer.
 
-The prompts are `investigator.step.v1` and `investigator.conclude.v1`.
+The prompts are `investigator.step.v2` and `investigator.conclude.v1`.
+
+**Dates (LH-124, D-94).** Several tools take a date, and until 29 November 2026 nothing told the model which dates exist: the prompts hold none and a failure signal has no trade date. In a live run it made one up, found no file for it and reported a missing file. The seed now ends with `get_data_dates` for the first failing model (and column), and step prompt v2 says to give a tool only a date that appears in the evidence. The dates lead the tool's answer so they survive being shown short. Two live runs followed (Groq only, a renamed AMFI column, nothing published), and both used real dates:
+
+- **First run, 39 s: wrong.** It concluded that AMFI had published blank values, a cause outside dbt. It had been shown the lineage edge from `Net Asset Value` and the file's columns, which held `NAV` instead (LH-125).
+- **Second run, 213 s including the fix: diagnosis right.** It compared the columns of two days and concluded a renamed column, fixable in dbt, with confidence 0.90. Its patch only swapped the column name; the sandbox rejected it because the `not_null` check still failed (older files use the old name). The second attempt was refused by Groq as too large for the free tier's per-minute limit (8,179 tokens against 8,000), so the fix stayed `unverified` and nothing was proposed (LH-126).
 
 | Tool | Returns |
 |---|---|
 | `get_lineage` | Upstream or downstream nodes and edges |
+| `get_data_dates` | The dates a model holds, each with its row count, one column's blank count (dates with blanks first) and, in bronze, the number of file versions |
 | `get_raw_schema` | Column names of the latest stored raw file for a feed and date, as published |
 | `compare_schemas` | Columns added, removed or reordered between two dates (a rename shows as one removed and one added) |
 | `profile_column` | Null rate, distinct count, min, max, mean for a column on a date |
@@ -466,7 +472,7 @@ The prompts are `investigator.step.v1` and `investigator.conclude.v1`.
 | `get_calendar` | Whether a file was expected on a date |
 | `search_knowledge` | Top similar incidents and runbook sections |
 
-All tools are read-only and return bounded, delimited output (NFR-SEC-04). `agents/tools/` implements them (LH-049, D-49); the data tools `get_raw_schema`, `compare_schemas`, `profile_column`, `compare_profiles`, `sample_rows` and `get_corporate_actions` are in `data_tools.py` (LH-095, D-50).
+All tools are read-only and return bounded, delimited output (NFR-SEC-04). `agents/tools/` implements them (LH-049, D-49); the data tools `get_data_dates`, `get_raw_schema`, `compare_schemas`, `profile_column`, `compare_profiles`, `sample_rows` and `get_corporate_actions` are in `data_tools.py` (LH-095, D-50).
 
 - **A closed set.** A `ToolRegistry` is built in code for each investigation. The model chooses a tool name and arguments; both are checked before anything runs. Each tool's arguments are a Pydantic model that refuses unknown fields, so an argument cannot name a path or widen what the tool reads. `specifications()` gives each tool's name, description and JSON schema for the LangGraph binding (LH-050).
 - **Where the data tools read.** All of them go through `data_access.py`. The warehouse (`WAREHOUSE_PATH`) is opened read-only; a model or column is used only if the warehouse's catalogue lists it by exact name, and is then quoted; filter values are bound parameters; a query running longer than 5 seconds is interrupted. Raw files are read through the raw zone's checksum check, and for zip and gzip only the header is expanded. Profile figures are returned as text so decimals stay exact, and a day filter uses the table's own date column (`price_date`, `nav_date`, `ex_date`, `calendar_date` or `trade_date`).
