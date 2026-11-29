@@ -3,7 +3,7 @@ id: fbil-schema-drift-003
 class: schema_drift
 source: fbil
 dataset: reference_rates
-trade_date: 2024-11-18
+trade_date: 2024-11-06
 split: test
 seed: 509
 injection:

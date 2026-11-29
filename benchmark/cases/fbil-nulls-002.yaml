@@ -3,7 +3,7 @@ id: fbil-nulls-002
 class: nulls
 source: fbil
 dataset: reference_rates
-trade_date: 2024-07-22
+trade_date: 2024-07-29
 split: seed
 seed: 394
 injection:

@@ -139,7 +139,7 @@ def test_a_missing_column_or_a_document_with_no_table_is_an_error() -> None:
 def test_every_fbil_specification_in_the_corpus_damages_the_sample_and_it_still_stages() -> None:
     fbil = [c for c in load_cases(CORPUS) if c.source == "fbil"]
 
-    assert len(fbil) == 28
+    assert len(fbil) == 35
     for example in fbil:
         damaged = apply_fault(example, SAMPLE)
         assert damaged is not None, example.id

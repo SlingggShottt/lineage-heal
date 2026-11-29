@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from lineageheal.benchmark.injection import apply_fault
+from lineageheal.benchmark.loader import load_cases
 
 if TYPE_CHECKING:
     from conftest import BuildResult, FbilRates, Workspace
@@ -310,6 +314,26 @@ def test_a_large_but_possible_rate_move_only_warns(
     assert result.statuses[FX_BAND] == "warn"
     assert result.statuses[FX_SCALE] == "pass"
     assert result.statuses["gld_fx_reference_rates"] == "success"
+
+
+@pytest.mark.parametrize("number", range(1, 8))
+def test_each_fbil_unit_change_case_of_the_benchmark_fails_the_build(
+    workspace: Workspace, number: int
+) -> None:
+    """A fault the pipeline cannot see is one no benchmarked system could get right (D-76)."""
+    corpus = Path(__file__).parents[3] / "benchmark" / "cases"
+    (case,) = [c for c in load_cases(corpus) if c.id == f"fbil-unit-change-{number:03d}"]
+    *usual, bad = days(4)
+    for day in usual:
+        workspace.store_fbil(workspace.fbil_table(day, rates()), trade_date=day)
+    damaged = apply_fault(case, workspace.fbil_table(bad, rates()))
+    assert damaged is not None
+    workspace.store_fbil(damaged, trade_date=bad)
+
+    result = workspace.build(*FX_CHAIN)
+
+    assert result.failed() == {FX_SCALE}
+    assert result.statuses["gld_fx_reference_rates"] == "skipped"
 
 
 def test_a_move_across_a_weekend_is_judged_against_the_friday(workspace: Workspace) -> None:
