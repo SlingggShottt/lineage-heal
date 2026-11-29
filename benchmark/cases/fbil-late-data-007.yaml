@@ -3,13 +3,13 @@ id: fbil-late-data-007
 class: late_data
 source: fbil
 dataset: reference_rates
-trade_date: 2026-09-14
+trade_date: 2026-09-08
 split: test
 seed: 46
 injection:
   type: stale_date
   column: Date
-  value: 07/09/2026
+  value: 01/09/2026
 expected:
   root_cause: raw.fbil.reference_rates.Date
   fix_location: outside_dbt

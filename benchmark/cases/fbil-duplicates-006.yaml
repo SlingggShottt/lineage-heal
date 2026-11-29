@@ -3,7 +3,7 @@ id: fbil-duplicates-006
 class: duplicates
 source: fbil
 dataset: reference_rates
-trade_date: 2026-03-02
+trade_date: 2026-03-05
 split: test
 seed: 147
 injection:

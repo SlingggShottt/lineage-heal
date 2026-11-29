@@ -3,7 +3,7 @@ id: fbil-nulls-005
 class: nulls
 source: fbil
 dataset: reference_rates
-trade_date: 2025-09-25
+trade_date: 2025-09-04
 split: test
 seed: 361
 injection:

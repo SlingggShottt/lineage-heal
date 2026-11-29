@@ -18,7 +18,7 @@ from lineageheal.ingestion.calendar import CalendarEntry, expectation
 
 # FR-BEN-01 asks for about 100; the band allows a case to be added or dropped without a rewrite.
 MIN_CASES = 90
-MAX_CASES = 110  # about 100: the corpus is 98, and a case may be added or dropped
+MAX_CASES = 110  # about 100: the corpus is 105, and a case may be added or dropped
 FAULT_CLASSES = ("schema_drift", "nulls", "duplicates", "unit_change", "late_data")
 
 

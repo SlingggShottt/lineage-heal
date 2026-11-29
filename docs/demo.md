@@ -310,7 +310,7 @@ Say: the pipeline, the lakehouse, the agents, the API and the dashboard are buil
 | Column-level lineage graph, the Detector, the Investigator with its tools, runbooks and similar-incident retrieval, the Fixer with a path allowlist and a sandbox verifier, drafted issues for faults outside dbt, and the GitHub App client | A live diagnosis that completes on real data (LH-114), pause and resume at review (LH-097), OpenLineage events (LH-037, LH-038) and LangSmith tracing (LH-043) |
 | FastAPI backend with GitHub sign-in, an approver allowlist, sessions and approve and reject endpoints; the GitHub App is set up and signing in works on this machine | A real approval, which needs a published pull request (LH-114), and sign-in through the dashboard's proxy (LH-115) |
 | Dashboard: overview, incident list with filters, incident page with root cause, lineage graph and side-by-side diff, approve and reject controls, and runbooks | The benchmark screen (LH-075) and a browser end-to-end test (LH-077) |
-| Benchmark foundations: a corpus of 100 faults with seed and test splits, injectors for AMFI and NSE, a resumable runner, both baselines, and LineageHeal as a benchmark system | Benchmark results, the July 2024 replay, the metrics report and the full run (LH-071 to LH-074) |
+| Benchmark foundations: a corpus of 105 faults over all three feeds with seed and test splits, their injectors, a resumable runner, both baselines, LineageHeal as a benchmark system, the July 2024 replay cases, scoring with a report, and publishing results to the API | The full run and its results (LH-074), the benchmark workflow (LH-073) and the dashboard screen (LH-075) |
 | CI on every pull request, and about 1,800 automated tests: 1,395 Python, 222 dbt scenarios, 166 for the dashboard and 21 against a real Postgres | The dashboard's tests in CI (LH-099) and secret scanning over a diff in CI (LH-081) |
 
 ## Likely questions
@@ -321,7 +321,7 @@ Say: the pipeline, the lakehouse, the agents, the API and the dashboard are buil
 
 **What if the model proposes a wrong fix?** Every patch must pass `dbt build` in a sandbox before a pull request opens, the Fixer may only change files under `dbt/`, and a human approves or rejects. There is no auto-merge. A cause outside dbt gets an issue, never a pull request.
 
-**How will you measure success?** A benchmark of about 100 injected faults over five classes (schema drift, nulls, duplicates, unit changes, late data), compared with a rule-based baseline and a plain-LLM baseline, plus the held-out July 2024 NSE change. The corpus, injectors, runner and baselines exist; the full run does not yet.
+**How will you measure success?** A benchmark of about 100 injected faults over five classes (schema drift, nulls, duplicates, unit changes, late data), compared with a rule-based baseline and a plain-LLM baseline, plus the held-out July 2024 NSE change. The corpus, injectors, runner, baselines and scoring exist; the full run does not yet.
 
 **Is the data real?** Yes, public end-of-day files: AMFI's NAVs, NSE's prices, instrument list and corporate actions, and FBIL's reference rates, downloaded live in step 3.
 
