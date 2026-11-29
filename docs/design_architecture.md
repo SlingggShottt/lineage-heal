@@ -383,7 +383,7 @@ The dbt project lives in `dbt/`. Its profile has four targets: `dev` (local Duck
 
 **Node identity:** `<dataset>.<column>`, where dataset is either `raw.<source>.<dataset>` or a dbt model or seed name, e.g. `raw.nse.cm_bhavcopy.ClsPric` or `slv_nse__equity_eod.close_price_inr`. Every table also has a row-set node `<table>.*`.
 
-**Known limits:** a `JOIN ... USING` column is not yet traced as a filter edge, and a bronze model reading two raw sources falls back to `inferred`.
+**Known limits:** a `JOIN ... USING` column is not yet traced as a filter edge, and a bronze model reading two raw sources falls back to `inferred`. Step 3 works only for AMFI today. The NSE and FBIL bronze models select `* exclude (trade_date)` from the file, and the tracer, which is not told the file's columns, ends at the file's row-set node `raw.<source>.<dataset>.*` without marking the edge `inferred`, so no raw column of those feeds is connected (LH-127).
 
 ### 7.3 Traversal
 
