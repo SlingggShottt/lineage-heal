@@ -24,21 +24,23 @@ gh repo edit "$REPO" \
 
 ## 2. Protect `main`
 
-Pull requests are required, and the CI job must pass before one can be merged. No approving
+Pull requests are required, and both CI jobs must pass before one can be merged. No approving
 review is required, because the team is two people who merge their own pull requests after CI;
 force pushes and deleting `main` are blocked. The administrator can still override in an
 emergency (`enforce_admins` is off); turn it on if that is not wanted.
 
-The required check is the **name of the CI job**, `Python (format, lint, types, tests)`, from
-`.github/workflows/ci.yml`. If that job is ever renamed, update the rule too (a test fails if
-this page and the workflow disagree).
+The required checks are the **names of the CI jobs**, `Python (format, lint, types, tests)` and
+`Secret scan (gitleaks)`, from `.github/workflows/ci.yml`. If a job is renamed or added, update
+the rule too (a test fails if this page and the workflow disagree). Running the command again
+replaces the whole rule. Add a new job to the rule after the pull request that creates it is
+merged, so no other pull request waits for a check that cannot run yet.
 
 ```bash
 gh api -X PUT "repos/$REPO/branches/main/protection" --input - <<'EOF'
 {
   "required_status_checks": {
     "strict": false,
-    "contexts": ["Python (format, lint, types, tests)"]
+    "contexts": ["Python (format, lint, types, tests)", "Secret scan (gitleaks)"]
   },
   "enforce_admins": false,
   "required_pull_request_reviews": {"required_approving_review_count": 0},
@@ -58,8 +60,33 @@ dependency has a published vulnerability) are a separate switch:
 gh api -X PUT "repos/$REPO/automated-security-fixes"
 ```
 
-Secret scanning and push protection are already on; they cover the secret-scanning part of
-LH-081 for pushes, though not a CI job over the diff.
+GitHub's secret scanning and push protection are already on. Push protection stops the kinds of
+secret it recognises at push time; the `Secret scan (gitleaks)` job in CI also reads every new
+commit of a pull request (LH-081).
+
+### When the secret scan fails
+
+The log names the file, line, commit and rule, with the value hidden.
+
+**A real secret.** Treat it as public: this repository is public and the commit has been pushed.
+
+1. Revoke it where it was issued and make a new one. Do this first; removing it from the code
+   does not make the old value safe.
+2. Take it out of the code and put the new value where secrets belong (`.env` locally, GitHub
+   Actions secrets in CI).
+3. The scan reads every commit on the branch, so a later commit that removes the value does not
+   turn it green. Open a new pull request from a new branch that never contained it, and delete
+   the old branch.
+
+**A false alarm** (a made-up value in a test, say). Check carefully that it really is one.
+
+- Not committed yet: end that line with a `gitleaks:allow` comment.
+- Already committed: a comment added later does not clear the earlier commit. Copy the
+  `Fingerprint` line from the log into a `.gitleaksignore` file at the repository root, one
+  per line, with a comment above it saying why. It gets reviewed like any other change.
+
+If the log shows an `ERR` line and no finding, the scan itself did not run properly (git could
+not read the commit range, for example). Fix that cause; the job fails on purpose.
 
 ## 4. Check the result
 
@@ -72,8 +99,8 @@ gh api "repos/$REPO/branches/main/protection" \
   --jq '{checks: .required_status_checks.contexts, pull_request_required: (.required_pull_request_reviews != null), force_push: .allow_force_pushes.enabled, deletions: .allow_deletions.enabled}'
 ```
 
-Expected: only squash merging allowed, branches deleted on merge, the check listed above, a pull
-request required, and force pushes and deletions both `false`.
+Expected: only squash merging allowed, branches deleted on merge, both checks listed above, a
+pull request required, and force pushes and deletions both `false`.
 
 ## 5. Create the LineageHeal GitHub App
 

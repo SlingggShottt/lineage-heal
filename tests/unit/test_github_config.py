@@ -155,12 +155,14 @@ def ci_job_names() -> list[str]:
     return [job["name"] for job in workflow["jobs"].values()]
 
 
-def test_the_settings_page_names_the_ci_job_that_branch_protection_requires() -> None:
-    """If the job is renamed, the required check stops matching and merges would block."""
-    (job,) = ci_job_names()
+def test_the_settings_page_names_every_ci_job_that_branch_protection_requires() -> None:
+    """If a job is renamed, the required check stops matching and merges would block."""
+    jobs = ci_job_names()
 
-    assert f"`{job}`" in SETTINGS_PAGE
-    assert f'"{job}"' in SETTINGS_PAGE
+    assert jobs, "no jobs found"
+    for job in jobs:
+        assert f"`{job}`" in SETTINGS_PAGE
+        assert f'"{job}"' in SETTINGS_PAGE
 
 
 def test_the_branch_protection_payload_in_the_settings_page_is_valid_and_strict_enough() -> None:
