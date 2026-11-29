@@ -2,7 +2,8 @@
 
 A node is one column of one table, named `<table>.<column>`; a raw file column is
 `raw.<source>.<dataset>.<column>`. Each table also has a row-set node `<table>.*` that stands for
-the rows as a whole. An edge points from the upstream node to the node it feeds (FR-LIN-02).
+the rows as a whole; for a raw file it is the file itself, and it feeds each of the file's columns.
+An edge points from the upstream node to the node it feeds (FR-LIN-02).
 The graph is immutable, so a version can be compared, stored and traversed without surprises.
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-# A node that stands for a table's rows rather than one of its columns.
+# A node that stands for a table's rows, or a whole raw file, rather than one of its columns.
 ROW_SET = "*"
 
 

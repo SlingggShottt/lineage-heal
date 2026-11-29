@@ -180,7 +180,7 @@ def test_the_unit_change_incident_shows_a_rejected_attempt_then_a_passing_one(
     assert fix["sandbox"]["regressions"] == []
 
 
-def test_the_late_data_incident_gets_a_filed_suggestion_and_a_root_only_lineage(
+def test_the_late_data_incident_gets_a_filed_suggestion_and_a_lineage_from_the_file(
     seeded: demo.SeedResult, client: TestClient
 ) -> None:
     incident_id = ids_by_key(seeded)["amfi-late-data"]
@@ -195,8 +195,12 @@ def test_the_late_data_incident_gets_a_filed_suggestion_and_a_root_only_lineage(
     assert fix["patch"] is None
     assert fix["github_url"] == f"https://github.com/{REPO}/issues/102"
     assert fix["suggestion"]["draft"].startswith("uv run lineageheal ingest amfi --date ")
-    assert [n["role"] for n in lineage["nodes"]] == ["root"]
-    assert set(lineage["unreached"]) == {"gld_mf_nav_daily", "gld_market_daily_summary"}
+    # The missing file is the root, and the view follows it through its columns to the gold tables.
+    roles = {n["id"]: n["role"] for n in lineage["nodes"]}
+    assert roles["raw.amfi.navall.*"] == "root"
+    assert roles["gld_mf_nav_daily.nav_inr"] == "affected"
+    assert lineage["unreached"] == []
+    assert lineage["truncated"] is False
 
 
 # --- resetting --------------------------------------------------------------------------------
