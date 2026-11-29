@@ -41,6 +41,7 @@ _BY_CHECK: dict[str, tuple[FaultClassName, float]] = {
     "distribution_anomaly": ("unit_change", 0.5),
     "unexplained_price_move": ("unit_change", 0.6),
     "implausible_nav_move": ("unit_change", 0.6),
+    "implausible_fx_move": ("unit_change", 0.6),
 }
 _BY_KIND: dict[SignalKind, tuple[FaultClassName, float]] = {
     SignalKind.INGESTION_ERROR: ("late_data", 0.8),

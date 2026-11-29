@@ -864,9 +864,8 @@ def test_a_rate_in_the_wrong_unit_is_not_a_bronze_fault(workspace: Workspace) ->
     """The yen per unit instead of per 100 is positive and well formed, so bronze lets it by.
 
     Catching a value that is plausible in form but wrong in scale needs the rate's history, which
-    is the FX band check in silver.
+    the move check on the silver table reads (`implausible_fx_move`, test_domain_checks.py).
     """
-    # TODO(LH-087): the FX band is what catches this.
     workspace.store_fbil(
         workspace.fbil_table(FBIL_DAY).replace(b"<td>58.4300</td>", b"<td>0.5843</td>")
     )

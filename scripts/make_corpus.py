@@ -5,12 +5,13 @@ file, the NSE calendar seed and the fixed constants below, so regenerating gives
 and a change to the corpus is a reviewable diff of both this script and the YAML.
 
 The matrix is 7 cases for each feed and fault class: AMFI and NSE in all five classes, FBIL in four
-(98 in all). FBIL has no unit-change cases until the FX plausibility check exists (LH-087) and no
-withheld-file cases until it has a calendar (LH-108): without those the pipeline cannot see the
-fault, so no system could be right. For every feed and class, 2 cases are the seed split
-(retrieval may learn from them) and 5 are the test split (the only ones scored, FR-BEN-07). Dates
-are spread over the range with a hash of the case id, never chosen by hand, and only dates on
-which the feed is expected to publish are used (FBIL has no calendar yet, so weekdays).
+(98 in all). FBIL's unit-change cases are not generated yet, although the FX move check (LH-087)
+can now see them (LH-121). It has no withheld-file cases until it has a calendar (LH-108): without
+one the pipeline cannot see that fault, so no system could be right. For every feed and class, 2
+cases are the seed split (retrieval may learn from them) and 5 are the test split (the only ones
+scored, FR-BEN-07). Dates are spread over the range with a hash of the case id, never chosen by
+hand, and only dates on which the feed is expected to publish are used (FBIL has no calendar yet,
+so weekdays).
 """
 
 from __future__ import annotations

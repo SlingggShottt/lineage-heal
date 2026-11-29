@@ -82,11 +82,29 @@ models:
       with `rate_inr` in rupees per one unit of it. FBIL quotes the yen per 100 yen, so that rate
       is converted by multiplying with 0.01, and the published figure and the quantity it refers
       to stay beside it (`quoted_rate_inr`, `quoted_units`), so the conversion can be checked.
-      FBIL publishes on bank working days only: a holiday has no rows.
+      FBIL publishes on bank working days only: a holiday has no rows. Each rate is also compared
+      with the currency's previous one: a move beyond 20% fails the build, so gold is not built on
+      it, and a move beyond 3% warns.
     data_tests:
       - unique_combination:
           arguments:
             columns: [rate_date, currency]
+      # Far beyond anything the rates have done: the yen quoted per 1 instead of per 100, or the
+      # dollar and pound columns swapped. Not every swap gets this far: the dollar and the euro
+      # are close enough that swapping them may only reach the warning, or pass.
+      - implausible_fx_move:
+          name: slv_fbil__reference_rates_no_change_of_scale
+          arguments:
+            rise_pct: 20
+            fall_pct: 20
+      # In 701 published days from January 2024 only the yen moved this far, twice.
+      - implausible_fx_move:
+          name: slv_fbil__reference_rates_no_large_move
+          arguments:
+            rise_pct: 3
+            fall_pct: 3
+          config:
+            severity: warn
       # The longest gap between two published dates from 2024 to 2026 was five calendar days (over
       # Easter), so a table older than that is late. AMFI's three days would warn on holidays.
       - fresh_within:
