@@ -186,12 +186,16 @@ Shared UI components (button, badge, card, skeleton) are shadcn/ui source copied
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `ci.yml` | Every pull request and push to `main` | Python lint, types and tests, with the dbt scenarios (which include a build of the whole project on fixtures through the `ci` target) inside `make test`; frontend lint, types, tests and build |
+| `ci.yml` | Every pull request and push to `main` | Two jobs: Python lint, types and tests, with the dbt scenarios (which include a build of the whole project on fixtures through the `ci` target) inside `make test`; and a secret scan of the new commits. The frontend job is not built yet (LH-099) |
 | `pipeline.yml` | Daily cron, manual | Ingest feeds, run dbt on MotherDuck |
 | `heal.yml` | Pipeline failure, manual, resume after review | Run the agent workflow on the new incident, or resume it from its checkpoint |
 | `benchmark.yml` | Manual only | Fault-injection benchmark on local DuckDB |
 
 Third-party actions are kept to a minimum and pinned to commit SHAs: `actions/checkout` and `astral-sh/setup-uv` (both MIT). The CI job installs the same uv version that created `uv.lock` and fails if the lockfile is out of date.
+
+The secret scan runs the **gitleaks** command-line tool (MIT). The job downloads the release binary of one pinned version, the same as the pre-commit hook's, and checks its SHA-256 before running it. It reads each new commit, merge commits included, hides any value it finds (a public repository's logs are public), and fails if gitleaks logs an error, because gitleaks reports success when git itself fails. GitHub's secret scanning with push protection stays on; this adds a check on the pull request itself. Dependabot does not update a downloaded binary, so an upgrade changes the hook's `rev`, the job's version and its checksum together.
+
+**Considered:** `gitleaks/gitleaks-action` (its licence has been commercial since v2).
 
 Deployments: Render auto-deploys the API from `main`; Cloudflare Pages builds the dashboard from `main`. Dependabot keeps dependencies current (`.github/dependabot.yml`: weekly, grouped, with the Python base image and uv left to be bumped by hand). Branch protection and merge rules are described in `docs/repository_settings.md`.
 
