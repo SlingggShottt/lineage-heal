@@ -6,8 +6,12 @@ with how the value is produced. Nothing here runs SQL or touches the warehouse o
 one manifest always gives the same graph.
 
 Raw files are read by DuckDB table functions (`read_csv(...)`), so the compiled SQL names no
-table for them: the trace ends at an anonymous column. The raw columns come from the source
-declarations instead, and the one source a bronze model depends on says which file it is.
+table and lists no columns for them. Before a model is traced, each such call is replaced by a
+stand-in table that lists the file's columns, so a `*` over it can be expanded and every column
+traced to a published raw column. The columns come from the source declarations, and the one
+source a bronze model depends on says which file it is. Each file also has one node for the file
+as a whole, linked to every one of its columns.
+
 A model that cannot be traced is not skipped: it gets table-level edges marked `inferred`, so a
 walk upstream still reaches its parents, only without column precision.
 """
@@ -38,6 +42,15 @@ from lineageheal.lineage.graph import (
 
 DIALECT = "duckdb"
 
+# DuckDB adds these from where a file is stored (`filename = true`, `hive_partitioning = true`).
+# A model can read them like any column, although they are not inside the file.
+PATH_COLUMNS = ("filename", "trade_date")
+# What the tracer calls the file a model reads, in place of its `read_*(...)` call.
+_FILE_TABLE = "__raw_file__"
+# Raise this when the builder starts reading the same manifest differently. It is part of the
+# version, so a graph stored by an older builder is replaced instead of reused.
+_BUILDER_REVISION = 2
+
 # When a column reaches a target several ways, the strongest relationship is kept.
 _STRENGTH = {EdgeKind.DIRECT: 0, EdgeKind.TRANSFORM: 1, EdgeKind.AGGREGATE: 2}
 
@@ -54,13 +67,13 @@ class _UntraceableError(Exception):
 
 
 def manifest_version(manifest: Mapping[str, Any]) -> str:
-    """Identify the project a graph was built from, independent of where it was compiled.
+    """Identify what a graph was built from, independent of where the project was compiled.
 
-    The hash covers every model's compiled SQL and every declared column, with the machine's
-    raw-zone path removed, so the same project has the same version on any laptop and any change
-    that can alter lineage changes it (FR-LIN-04).
+    The hash covers every model's compiled SQL, every declared column and the builder's revision,
+    with the machine's raw-zone path removed. The same project has the same version on any laptop,
+    and any change that can alter lineage changes it (FR-LIN-04).
     """
-    parts: list[Any] = []
+    parts: list[Any] = [_BUILDER_REVISION]
     for section in ("nodes", "sources"):
         for unique_id, node in sorted(manifest.get(section, {}).items()):
             if node.get("resource_type") not in ("model", "seed", "source"):
@@ -101,7 +114,8 @@ class _Builder:
         edges = {
             LineageEdge(src, tgt, kind, inferred)
             for (src, tgt), (kind, inferred) in self._data_edges.items()
-        } | self._filter_edges
+        }
+        edges |= self._filter_edges | set(self._file_edges())
         return LineageGraph(
             version=manifest_version(self._manifest),
             nodes=tuple(sorted(self._nodes.values())),
@@ -128,6 +142,20 @@ class _Builder:
         self._node(name, ROW_SET, NodeKind.SEED)
         for column in columns:
             self._node(name, column, NodeKind.SEED)
+
+    def _file_edges(self) -> Iterator[LineageEdge]:
+        """Link each raw file's row-set node, which stands for the whole file, to its columns.
+
+        A fault can hit the whole file: it is missing, or published in another layout or unit.
+        Through these edges a walk upstream from a column reaches the file, so the Investigator can
+        name it as the root cause, and the Detector sees one cause behind failures in several
+        columns of one file (a failed download included).
+        """
+        for node in self._nodes.values():
+            if node.kind is NodeKind.RAW and node.column != ROW_SET:
+                yield LineageEdge(
+                    f"{node.table}.{ROW_SET}", node.id, EdgeKind.DIRECT, inferred=False
+                )
 
     def _in_dependency_order(self) -> list[str]:
         order: list[str] = []
@@ -194,27 +222,31 @@ class _Builder:
         if not sql:
             raise _UntraceableError("the manifest has no compiled SQL; run `dbt compile`")
         name = model["name"]
-        qualified = qualify(
-            sqlglot.parse_one(sql, dialect=DIALECT),
-            schema=self._schema,
-            dialect=DIALECT,
-            validate_qualify_columns=False,
-        )
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+        raw = self._raw_columns(model)
+        schema = self._schema
+        if raw is not None:
+            declared = {key: column for key, column in raw.items() if key}
+            in_file = _name_the_file(tree, declared)
+            raw = {**in_file, "": raw[""]}
+            schema = {**self._schema, _FILE_TABLE: dict.fromkeys(in_file.values(), "text")}
+            sql = tree.sql(dialect=DIALECT)  # before `qualify` rewrites the tree
+        qualified = qualify(tree, schema=schema, dialect=DIALECT, validate_qualify_columns=False)
         if not isinstance(qualified, exp.Query):
             raise _UntraceableError("the model is not a query")
+        _require_known_columns(qualified)
         columns = list(qualified.named_selects)
-        raw = self._raw_columns(model)
 
         data: list[tuple[str, str, EdgeKind]] = []
         for column in columns:
-            root = lineage(column, sql, self._schema, dialect=DIALECT)
+            root = lineage(column, sql, schema, dialect=DIALECT)
             for leaf, kind in _leaves(root):
                 data.append((self._resolve(leaf, raw), f"{name}.{column}", kind))
 
         filters: set[str] = set()
         for scope in traverse_scope(qualified):
             for ref in _filter_columns(scope):
-                filters |= self._filter_sources(qualified, scope, ref, raw)
+                filters |= self._filter_sources(qualified, scope, ref, raw, schema)
         return columns, data, filters
 
     # -- resolving what the trace ends at --------------------------------------------------
@@ -246,7 +278,12 @@ class _Builder:
         raise _UntraceableError(f"unknown upstream table for {leaf.name!r}")
 
     def _filter_sources(
-        self, root: exp.Expr, scope: Scope, ref: exp.Column, raw: Mapping[str, str] | None
+        self,
+        root: exp.Expr,
+        scope: Scope,
+        ref: exp.Column,
+        raw: Mapping[str, str] | None,
+        schema: dict[str, object],
     ) -> set[str]:
         """The upstream columns a WHERE, JOIN, GROUP BY or HAVING reference reads."""
         source = scope.sources.get(ref.table)
@@ -255,7 +292,7 @@ class _Builder:
             with_clause = root.args.get("with_")
             if with_clause is not None and "with_" not in inner.args:
                 inner.set("with_", with_clause.copy())
-            traced = lineage(ref.name, inner.sql(dialect=DIALECT), self._schema, dialect=DIALECT)
+            traced = lineage(ref.name, inner.sql(dialect=DIALECT), schema, dialect=DIALECT)
             return {self._resolve(leaf, raw) for leaf, _ in _leaves(traced)}
         if isinstance(source, exp.Table) and source.name in self._schema:
             return {f"{source.name}.{ref.name}"}
@@ -268,6 +305,59 @@ def _source_table(source: Mapping[str, Any]) -> str:
     """`raw.<publisher>.<dataset>`: the source group `raw_nse` is the publisher `nse`."""
     publisher = str(source["source_name"]).removeprefix("raw_")
     return f"raw.{publisher}.{source['name']}"
+
+
+def _name_the_file(tree: exp.Expr, declared: Mapping[str, str]) -> dict[str, str]:
+    """Put a stand-in table where the model reads its file, and list the columns it has.
+
+    sqlglot expands a `*` only over a table whose columns it knows. A name the SQL reads without
+    defining it can only come from the file, so a column missing from the source declarations is
+    traced all the same.
+
+    Args:
+        tree: The parsed model, changed in place.
+        declared: The source's declared columns, by lowercase name.
+
+    Returns:
+        The file's columns by lowercase name; a declared spelling wins over the SQL's.
+    """
+    for table in tree.find_all(exp.Table):
+        reader = table.this
+        if isinstance(reader, exp.Func) and reader.sql(DIALECT).lower().startswith("read_"):
+            table.set("this", exp.to_identifier(_FILE_TABLE))
+    # `trim("Symbol") as symbol` reads a column of its own name, so that name comes from below.
+    # Any other alias makes up a name, which the file need not have.
+    defined = {
+        alias.alias.lower()
+        for alias in tree.find_all(exp.Alias)
+        if alias.alias.lower()
+        not in {column.name.lower() for column in alias.this.find_all(exp.Column)}
+    }
+    read = {
+        column.name.lower(): column.name
+        for column in tree.find_all(exp.Column)
+        if column.name.lower() not in defined and not column.is_star
+    }
+    return {**read, **{column: column for column in PATH_COLUMNS}, **declared}
+
+
+def _require_known_columns(query: exp.Query) -> None:
+    """Refuse a column that the step it is read from does not output.
+
+    sqlglot does not fail on one. It links the column to every column the step reads and only logs
+    a warning, which would put wrong edges in the graph, so the model falls back to an `inferred`
+    edge instead (FR-LIN-05).
+    """
+    for scope in traverse_scope(query):
+        # A column `qualify` could not place has no table; sqlglot then gives it the only input.
+        only = next(iter(scope.sources.values())) if len(scope.sources) == 1 else None
+        for column in scope.columns:
+            source = scope.sources.get(column.table) if column.table else only
+            if not isinstance(source, Scope) or not isinstance(source.expression, exp.Query):
+                continue
+            step = source.expression
+            if not step.is_star and column.name not in step.named_selects:
+                raise _UntraceableError(f"{column.sql()!r} is not an output of what it reads")
 
 
 def _expression_kind(expression: exp.Expr) -> EdgeKind:
