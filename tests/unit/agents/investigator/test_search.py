@@ -22,8 +22,23 @@ VERDICT = Verdict("nulls", 0.6, "Blank NAVs", "rules")
 def test_seeding_asks_for_knowledge_the_failing_check_and_the_lineage() -> None:
     calls = search.seed_calls(group_of(failing("slv_amfi__nav", "nav_inr")), VERDICT)
 
-    assert [name for name, _ in calls] == ["search_knowledge", "get_test_failure", "get_lineage"]
+    assert [name for name, _ in calls] == [
+        "search_knowledge",
+        "get_test_failure",
+        "get_lineage",
+        "get_data_dates",
+    ]
     assert calls[2][1]["direction"] == "upstream"
+    assert calls[3][1] == {"model": "slv_amfi__nav", "column": "nav_inr"}
+
+
+def test_the_dates_are_looked_up_once_and_without_a_column_when_the_check_has_none() -> None:
+    """Without real dates the model made one up and concluded a file was missing (LH-124)."""
+    whole_table = [failing("slv_amfi__nav", None, name=f"t{i}") for i in range(4)]
+
+    calls = search.seed_calls(group_of(*whole_table), VERDICT)
+
+    assert [a for name, a in calls if name == "get_data_dates"] == [{"model": "slv_amfi__nav"}]
 
 
 def test_a_failed_download_is_looked_up_in_the_ingestion_log() -> None:

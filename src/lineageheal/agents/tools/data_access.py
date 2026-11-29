@@ -37,7 +37,14 @@ MAX_JSON_BYTES = 20 * 1024 * 1024
 _DELIMITERS = {"amfi": ";"}
 
 # Columns that hold the date a row belongs to, in the order they are preferred.
-DATE_COLUMNS = ("price_date", "nav_date", "ex_date", "calendar_date", "trade_date")
+DATE_COLUMNS = (
+    "price_date", "nav_date", "rate_date", "ex_date", "calendar_date", "trade_date",
+    "as_of_date", "summary_date",
+)  # fmt: skip
+# What bronze keeps from where a raw file is stored: its trade date and the file itself. The date
+# survives any damage inside the file, and it is the one the raw file and ingestion log tools take.
+FILE_DATE_COLUMN = "_trade_date"
+FILE_COLUMN = "_source_file"
 # The model the corporate actions tool reads, and the columns of it worth showing an agent.
 ACTIONS_MODEL = "slv_nse__corporate_actions"
 ACTION_COLUMNS = (
@@ -244,6 +251,42 @@ class Warehouse:
             "min": low,
             "max": high,
             "mean": average,
+        }
+
+    def dates(self, table: Table, column: str | None, limit: int) -> dict[str, Any]:
+        """The dates a table holds, each with its row count (FR-INV-02).
+
+        The date is the raw file's trade date where the model keeps it, otherwise the table's own
+        date column. With `column`, each date also has that column's blank count and the dates
+        with blanks come first; otherwise the newest come first. Where a model keeps the file a
+        row came from, each date also counts its files, because bronze keeps every version.
+
+        Raises:
+            DataAccessError: The table has no date column, or has no column called `column`.
+        """
+        names = {c.name for c in table.columns}
+        date_column = FILE_DATE_COLUMN if FILE_DATE_COLUMN in names else table.date_column
+        if date_column is None:
+            raise DataAccessError(f"{table.name} has no date column to list dates from")
+        figures = {"date": f"cast({_quote(date_column)} as varchar)", "rows": "count(*)"}
+        order = "1 desc nulls last"
+        if column is not None:
+            blank = f"count(*) - count({_quote(table.column(column).name)})"
+            figures["blank"] = blank
+            order = f"{blank} > 0 desc, {order}"
+        if FILE_COLUMN in names:
+            figures["files"] = f"count(distinct {_quote(FILE_COLUMN)})"
+        # Names come from the catalogue and are quoted; the limit is an integer.
+        sql = (
+            f"select {', '.join(figures.values())}, count(*) over ()"  # noqa: S608
+            f" from {table.qualified} group by 1 order by {order} limit {int(limit)}"
+        )
+        with self._connect() as connection:
+            result = connection.execute(sql).fetchall()
+        return {
+            "date_column": date_column,
+            "dates_in_table": result[0][-1] if result else 0,
+            "dates": [dict(zip(figures, row[:-1], strict=True)) for row in result],
         }
 
     def sample(
