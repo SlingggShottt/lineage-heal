@@ -152,3 +152,38 @@ def test_an_unknown_node_is_an_error_that_names_it(service: LineageService) -> N
 
 def test_the_service_reports_the_graph_version(service: LineageService) -> None:
     assert service.version == "v1"
+
+
+def raw_file_graph() -> LineageService:
+    """A raw file as the builder draws it, beside another whose name starts the same way."""
+    reads = [
+        ("raw.p.f", "Price", "brz.price", EdgeKind.TRANSFORM),
+        ("raw.p.f", "Ratio 1.5", "brz.ratio", EdgeKind.DIRECT),
+        ("raw.p.f", "Series", "brz.*", EdgeKind.FILTER),
+        ("raw.p.f", "filename", "brz._source_file", EdgeKind.DIRECT),
+        ("raw.p.f", "trade_date", "brz._trade_date", EdgeKind.TRANSFORM),
+        ("raw.p.f_old", "Gone", "old.gone", EdgeKind.DIRECT),
+    ]
+    raw = [(table, column) for table, column, _, _ in reads]
+    raw += [("raw.p.f", "Unread"), ("raw.p.f", "*")]
+    nodes = [LineageNode(table, column, NodeKind.RAW) for table, column in raw]
+    nodes += [LineageNode(*target.split(".", 1), NodeKind.MODEL) for _, _, target, _ in reads]
+    edges = [
+        LineageEdge(f"{table}.{column}", target, kind) for table, column, target, kind in reads
+    ]
+    edges += [
+        LineageEdge("raw.p.f.*", f"raw.p.f.{column}", EdgeKind.DIRECT)
+        for table, column in raw
+        if table == "raw.p.f" and column != "*"
+    ]
+    return LineageService(LineageGraph("v1", tuple(nodes), tuple(edges)))
+
+
+def test_the_columns_read_from_a_raw_file_are_those_inside_it_that_a_model_uses() -> None:
+    # Not the file as a whole, nor a column nothing reads, nor what comes from the file's path.
+    assert raw_file_graph().columns_read_from("raw.p.f") == ("Price", "Ratio 1.5", "Series")
+
+
+@pytest.mark.parametrize("table", ["raw.p.unknown", "brz"], ids=["unknown file", "a model"])
+def test_no_columns_are_listed_for_what_is_not_a_known_raw_file(table: str) -> None:
+    assert raw_file_graph().columns_read_from(table) == ()

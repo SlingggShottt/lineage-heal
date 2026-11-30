@@ -6,6 +6,7 @@ a price jump. Every tool reads through `data_access`, which holds the safety rul
 only names and dates the model could not use to reach anything else.
 """
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Any
 
@@ -79,13 +80,34 @@ class RawFileArguments(ToolArguments):
 
 
 def get_raw_schema(context: ToolContext, args: RawFileArguments) -> Payload:
-    """The column names of the latest stored raw file for a feed and day, as published."""
+    """The column names of the latest stored raw file for a feed and day, as published.
+
+    `missing_columns` are the columns the models read from this file that it does not have. The
+    comparison is made here because, left to make it, a model missed a renamed column (LH-125).
+    """
     schema = _reader(context).schema(args.source, args.dataset, args.trade_date)
+    read = context.lineage.columns_read_from(f"raw.{args.source}.{args.dataset}")
+    # This comes first so it is still there when older evidence is shown cut short.
     return {
+        "missing_columns": _missing(read, schema.columns),
         "file": schema.key,
         "column_count": len(schema.columns),
         "columns": list(schema.columns[:MAX_COLUMNS_LISTED]),
     }
+
+
+def _missing(read: Sequence[str], published: Sequence[str]) -> list[str] | None:
+    """The columns of `read` that `published` lacks, or None when none are known to be read.
+
+    None is not an empty list: nothing was compared, so nothing can be called present.
+    """
+    if not read:
+        return None
+    # TODO(LH-128): a model that reads one value under two names, as a fix for a rename does,
+    # gets the unused name listed. The lineage does not record that either one will do.
+    # DuckDB matches a column name whatever its capitals, so a change of capitals breaks nothing.
+    present = {name.casefold() for name in published}
+    return [name for name in read if name.casefold() not in present]
 
 
 class CompareSchemasArguments(ToolArguments):
@@ -275,7 +297,11 @@ DATA_TOOLS = (
     Tool(
         "get_raw_schema",
         "List the column names of the latest stored raw file for a feed and trade date, exactly "
-        "as published. Shows a renamed, dropped or added column before any model reads it.",
+        "as published. `missing_columns` are the columns the models read from this file that it "
+        "does not have, as after a rename or a drop: an empty list means all of them are there, "
+        "null that which columns are read is not known. A model that reads one value under two "
+        "names, as after a fix for a rename, makes the unused name show as missing; "
+        "get_model_sql shows whether one does.",
         RawFileArguments,
         get_raw_schema,
     ),

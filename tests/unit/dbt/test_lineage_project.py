@@ -6,16 +6,21 @@ any edge of the real project is inferred.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from lineageheal.agents.detector.grouping import group_signals
 from lineageheal.agents.investigator.search import frontier
+from lineageheal.agents.tools import ToolContext, build_registry
+from lineageheal.agents.tools.data_access import RawFileReader
 from lineageheal.agents.wiring import REPO_ROOT
 from lineageheal.benchmark.loader import load_cases
-from lineageheal.core.signals import Severity, Signal, SignalKind
+from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
+from lineageheal.ingestion.object_stores import LocalObjectStore
+from lineageheal.ingestion.raw_zone import RawZone
 from lineageheal.lineage.builder import build_lineage
 from lineageheal.lineage.graph import LineageGraph
 from lineageheal.lineage.service import LineageService
@@ -218,3 +223,57 @@ def test_failures_fed_by_different_files_stay_separate_incidents(graph: LineageG
     ]
 
     assert len(group_signals(signals, graph)) == len(signals)
+
+
+@pytest.mark.parametrize(
+    ("source", "dataset", "sample", "column", "renamed"),
+    [
+        ("amfi", "navall", "amfi/navall_history_2026-10-15_sample.txt", "Net Asset Value", "NAV"),
+        ("nse", "cm_bhavcopy", "nse/cm_bhavcopy_udiff_2024-07-05_sample.csv", "ClsPric", "Close"),
+        ("nse", "security_master", "nse/security_master_sample.csv", "ISIN", "IsinCode"),
+        ("nse", "corporate_actions", "nse/corporate_actions_sample.json", "exDate", "exDt"),
+    ],
+)
+def test_the_raw_schema_lookup_finds_nothing_missing_until_a_column_is_renamed(
+    graph: LineageGraph,
+    compiled_manifest: dict[str, Any],
+    tmp_path: Path,
+    source: str,
+    dataset: str,
+    sample: str,
+    column: str,
+    renamed: str,
+) -> None:
+    """A false alarm on a sound file would send the Investigator after a rename that never was."""
+    published = (REPO_ROOT / "tests" / "fixtures" / sample).read_bytes()
+    quote = b'"' if sample.endswith(".json") else b""
+    damaged = published.replace(quote + column.encode() + quote, quote + renamed.encode() + quote)
+    zone = RawZone(LocalObjectStore(tmp_path / "raw"))
+    days = {date(2026, 10, 15): published, date(2026, 10, 16): damaged}
+    for day, content in days.items():
+        zone.put_if_absent(
+            source=source,
+            dataset=dataset,
+            trade_date=day,
+            filename=Path(sample).name,
+            content=content,
+        )
+    registry = build_registry(
+        ToolContext(
+            lineage=LineageService(graph),
+            manifest=compiled_manifest,
+            summary=RunSummary(
+                run_id="r", generated_at=datetime(2026, 10, 17, tzinfo=UTC), counts={}, signals=()
+            ),
+            raw_files=RawFileReader(zone),
+        )
+    )
+
+    found = [
+        registry.call(
+            "get_raw_schema", {"source": source, "dataset": dataset, "trade_date": str(day)}
+        ).payload["missing_columns"]
+        for day in days
+    ]
+
+    assert found == [[], [column]]

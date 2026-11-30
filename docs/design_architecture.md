@@ -452,18 +452,22 @@ A **lineage-guided search** (`agents/investigator/`, LH-050, D-51), a plain clas
 4. **Conclude.** A final call gives the root-cause node, fault class, explanation, evidence ids, confidence, up to three alternatives and the fix location (FR-INV-04, FR-INV-06). It is checked: the node must be in the graph (one correction is allowed, the only way to pass the call limit), cited evidence must exist, confidence is capped at 0.3 with no evidence and 0.6 with fewer than two supporting findings, alternatives naming unknown nodes are dropped, and late data is always `external`.
 5. **Budget** (FR-INV-05): `INVESTIGATOR_MAX_LLM_CALLS` (12, one kept for the answer) and `INVESTIGATOR_MAX_SECONDS` (120). Reaching either, or an unreachable model, ends the search as `budget_exhausted` with the evidence and the best guess so far, never an answer.
 
-The prompts are `investigator.step.v2` and `investigator.conclude.v1`.
+The prompts are `investigator.step.v3` and `investigator.conclude.v1`.
 
 **Dates (LH-124, D-94).** Several tools take a date, and until 29 November 2026 nothing told the model which dates exist: the prompts hold none and a failure signal has no trade date. In a live run it made one up, found no file for it and reported a missing file. The seed now ends with `get_data_dates` for the first failing model (and column), and step prompt v2 says to give a tool only a date that appears in the evidence. The dates lead the tool's answer so they survive being shown short. Two live runs followed (Groq only, a renamed AMFI column, nothing published), and both used real dates:
 
 - **First run, 39 s: wrong.** It concluded that AMFI had published blank values, a cause outside dbt. It had been shown the lineage edge from `Net Asset Value` and the file's columns, which held `NAV` instead (LH-125).
 - **Second run, 213 s including the fix: diagnosis right.** It compared the columns of two days and concluded a renamed column, fixable in dbt, with confidence 0.90. Its patch only swapped the column name; the sandbox rejected it because the `not_null` check still failed (older files use the old name). The second attempt was refused by Groq as too large for the free tier's per-minute limit (8,179 tokens against 8,000), so the fix stayed `unverified` and nothing was proposed (LH-126).
 
+**Missing columns (LH-125, D-96).** In the first of those runs the model had both facts, the column the lineage reads and the file's header, and did not put them together. `get_raw_schema` now does: `missing_columns` lists the columns of the file that at least one model reads (`LineageService.columns_read_from`: raw columns with an outgoing edge, without `filename` and `trade_date`, which come from a file's path) and that the header lacks. Capitals are ignored, as DuckDB ignores them. It is null, not empty, when the lineage knows no column read from the file, and it leads the answer so it survives being shown short. Step prompt v3 also says what `*` means for a raw file (D-95). On the 862 stored AMFI and NSE feed days nothing is listed, and a test renames one column in each of four sample files and expects exactly that one. Three live runs followed on 30 November (Groq only, a renamed AMFI column, nothing published). All three named `raw.amfi.navall.Net Asset Value`, schema drift fixable in dbt (confidence 0.60, 0.88, 0.60). In two the Fixer's first patch, which reads both names, passed the sandbox (123 and 147 s in all); in the other Groq's free limit refused the Fixer's request, so there was no patch (43 s). The first run was made before the warning below was added to the tool's description. This is one kind of fault, so it does not show that live diagnosis is reliable.
+
+Known limits: a model that reads one value under two names, which is what those patches do, lists the unused name as missing in every file. The tool's description warns of it and points to `get_model_sql`; recording which names are alternatives is LH-128. For a JSON file the header is the first record's keys. FBIL is not accepted yet (LH-110).
+
 | Tool | Returns |
 |---|---|
 | `get_lineage` | Upstream or downstream nodes and edges |
 | `get_data_dates` | The dates a model holds, each with its row count, one column's blank count (dates with blanks first) and, in bronze, the number of file versions |
-| `get_raw_schema` | Column names of the latest stored raw file for a feed and date, as published |
+| `get_raw_schema` | Which columns the models read from the file that it lacks, then the column names of the latest stored raw file for a feed and date, as published |
 | `compare_schemas` | Columns added, removed or reordered between two dates (a rename shows as one removed and one added) |
 | `profile_column` | Null rate, distinct count, min, max, mean for a column on a date |
 | `compare_profiles` | A column's profile on two dates, with the ratio of each figure |
