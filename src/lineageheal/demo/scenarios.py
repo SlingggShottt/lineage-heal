@@ -27,7 +27,7 @@ from lineageheal.agents.investigator.models import (
 from lineageheal.core.errors import LineageHealError
 from lineageheal.core.signals import Severity, Signal, SignalKind
 from lineageheal.ingestion.calendar import expectation, read_seed
-from lineageheal.lineage.graph import LineageGraph
+from lineageheal.lineage.graph import PATH_COLUMNS, ROW_SET, LineageGraph
 from lineageheal.lineage.service import LineageService
 from lineageheal.rag.chunking import parse_runbook
 
@@ -198,8 +198,7 @@ class _World:
         return sorted(
             node[len(prefix) :]
             for node in self._nodes
-            if node.startswith(prefix)
-            and node[len(prefix) :] not in ("*", "filename", "trade_date")
+            if node.startswith(prefix) and node[len(prefix) :] not in (ROW_SET, *PATH_COLUMNS)
         )
 
     def test_signal(
@@ -457,6 +456,7 @@ def _nse_unit_change(world: _World) -> Scenario:
         }, node=root, verdict="supports"),
         _evidence(opened, 3, "get_raw_schema", {"source": "nse", "dataset": "cm_bhavcopy",
                                                 "trade_date": str(day)}, {
+            "missing_columns": [],
             "file": (
                 f"nse/cm_bhavcopy/trade_date={day}/"
                 f"BhavCopy_NSE_CM_0_0_0_{day:%Y%m%d}_F_0000.csv.zip"

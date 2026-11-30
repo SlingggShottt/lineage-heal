@@ -32,6 +32,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from lineageheal.core.errors import LineageHealError
 from lineageheal.lineage.graph import (
+    PATH_COLUMNS,
     ROW_SET,
     EdgeKind,
     LineageEdge,
@@ -42,9 +43,6 @@ from lineageheal.lineage.graph import (
 
 DIALECT = "duckdb"
 
-# DuckDB adds these from where a file is stored (`filename = true`, `hive_partitioning = true`).
-# A model can read them like any column, although they are not inside the file.
-PATH_COLUMNS = ("filename", "trade_date")
 # What the tracer calls the file a model reads, in place of its `read_*(...)` call.
 _FILE_TABLE = "__raw_file__"
 # Raise this when the builder starts reading the same manifest differently. It is part of the

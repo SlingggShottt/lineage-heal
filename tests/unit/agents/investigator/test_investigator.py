@@ -52,7 +52,7 @@ def test_the_search_gathers_evidence_and_concludes(group: SignalGroup, verdict: 
         "get_data_dates",
     ]
     assert result.evidence[4].verdict == "supports"
-    assert result.prompt_ids == ["investigator.step.v2", "investigator.conclude.v1"]
+    assert result.prompt_ids == ["investigator.step.v3", "investigator.conclude.v1"]
     assert set(result.model_ids) == set(result.prompt_ids)
     assert "Evidence so far" in provider.requests[0].prompt
 

@@ -6,5 +6,6 @@
   "fixer.suggest.v1": "dbd4030eb8f896ea06bde5dbf54f3596c45f11dac36efac1e9a3a14f2447cf2c",
   "investigator.conclude.v1": "6a0d70a945653dbae3834db972cbb5cad89e7f58cb49560293c01405247af818",
   "investigator.step.v1": "7e103d73b891b51bc288c5458884d92e33d438a46c54d41b2622fb5b7f8e5dff",
-  "investigator.step.v2": "53fe83769f6d088a31aaedbbef71390471e41e7f191e59954592a42d3200f507"
+  "investigator.step.v2": "53fe83769f6d088a31aaedbbef71390471e41e7f191e59954592a42d3200f507",
+  "investigator.step.v3": "c35a7c5ebc8045fc65093860d672e8fbbbb45d302eb5668af14a06b14295f84c"
 }

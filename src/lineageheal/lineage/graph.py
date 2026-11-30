@@ -14,6 +14,9 @@ from enum import StrEnum
 
 # A node that stands for a table's rows, or a whole raw file, rather than one of its columns.
 ROW_SET = "*"
+# DuckDB adds these from where a raw file is stored (`filename = true`,
+# `hive_partitioning = true`). A model reads them like any column, but no file contains them.
+PATH_COLUMNS = ("filename", "trade_date")
 
 
 class EdgeKind(StrEnum):

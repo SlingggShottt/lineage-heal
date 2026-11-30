@@ -9,9 +9,12 @@ import duckdb
 import pytest
 
 from lineageheal.agents.tools import ToolContext, ToolRegistry, build_registry
+from lineageheal.agents.tools.base import ToolResult
 from lineageheal.agents.tools.data_access import RawFileReader, Warehouse
 from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.ingestion.raw_zone import RawZone
+from lineageheal.lineage.graph import EdgeKind, LineageEdge, LineageGraph, LineageNode, NodeKind
+from lineageheal.lineage.service import LineageService
 
 DAY = date(2026, 10, 15)
 NEXT = date(2026, 10, 16)
@@ -72,6 +75,63 @@ def test_the_raw_schema_lists_the_published_columns(data_registry: ToolRegistry)
 
     assert result.ok
     assert result.payload["columns"] == ["Scheme Code", "NAV Name", "Net Asset Value"]
+
+
+def reading(*columns: str) -> LineageService:
+    """A graph in which a model reads these columns of the AMFI file, and its path."""
+    file, read = "raw.amfi.navall", ("filename", "trade_date", *columns)
+    nodes = [LineageNode(file, name, NodeKind.RAW) for name in ("*", *read)]
+    nodes += [LineageNode("brz_amfi__navall", f"c{i}", NodeKind.MODEL) for i in range(len(read))]
+    edges = [
+        LineageEdge(f"{file}.{name}", f"brz_amfi__navall.c{i}", EdgeKind.DIRECT)
+        for i, name in enumerate(read)
+    ]
+    return LineageService(LineageGraph("v1", tuple(nodes), tuple(edges)))
+
+
+def schema_of(
+    context: ToolContext, zone: RawZone, lineage: LineageService, day: date
+) -> ToolResult:
+    registry = build_registry(replace(context, lineage=lineage, raw_files=RawFileReader(zone)))
+    return registry.call(
+        "get_raw_schema", {"source": "amfi", "dataset": "navall", "trade_date": day.isoformat()}
+    )
+
+
+def test_a_column_the_models_read_that_the_file_lacks_is_named_before_all_else(
+    context: ToolContext, zone: RawZone
+) -> None:
+    """Left to compare the two lists itself, a model missed a renamed column (LH-125)."""
+    lineage = reading("Scheme Code", "NAV Name", "Net Asset Value")
+
+    result = schema_of(context, zone, lineage, NEXT)
+
+    assert result.payload["missing_columns"] == ["NAV Name"]
+    # Older evidence is shown cut short, so the finding has to lead.
+    assert next(iter(result.payload)) == "missing_columns"
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [("Scheme Code", "NAV Name", "Net Asset Value"), ("SCHEME CODE", "net asset value")],
+    ids=["as published", "capitals differ"],
+)
+def test_nothing_is_missing_when_the_database_would_find_every_column(
+    context: ToolContext, zone: RawZone, columns: tuple[str, ...]
+) -> None:
+    result = schema_of(context, zone, reading(*columns), DAY)
+
+    # `filename` and `trade_date` are read too, and are in no file.
+    assert result.payload["missing_columns"] == []
+
+
+def test_not_knowing_what_is_read_is_not_reported_as_nothing_missing(
+    context: ToolContext, zone: RawZone
+) -> None:
+    result = schema_of(context, zone, reading(), DAY)
+
+    assert result.ok
+    assert result.payload["missing_columns"] is None
 
 
 def test_a_renamed_column_shows_as_removed_and_added(data_registry: ToolRegistry) -> None:

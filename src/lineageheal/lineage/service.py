@@ -17,7 +17,14 @@ from itertools import pairwise
 import networkx as nx
 
 from lineageheal.core.errors import LineageHealError
-from lineageheal.lineage.graph import EdgeKind, LineageEdge, LineageGraph
+from lineageheal.lineage.graph import (
+    PATH_COLUMNS,
+    ROW_SET,
+    EdgeKind,
+    LineageEdge,
+    LineageGraph,
+    NodeKind,
+)
 
 
 class UnknownNodeError(LineageHealError):
@@ -85,6 +92,23 @@ class LineageService:
         """What the node's table is: `raw`, `seed` or `model`."""
         self._require(node)
         return str(self._kinds[node])
+
+    def columns_read_from(self, table: str) -> tuple[str, ...]:
+        """The columns inside a raw file that at least one model reads, sorted.
+
+        `table` is the file's name in the graph, such as `raw.amfi.navall`. The node for the
+        whole file and the values that come from its path are left out. An empty answer means the
+        graph knows of none, as for a file it does not have or one whose model could not be traced.
+        """
+        prefix = f"{table}."
+        read = (
+            node.removeprefix(prefix)
+            for node in self._flow
+            if node.startswith(prefix)
+            and self._kinds[node] == NodeKind.RAW.value
+            and self._flow.out_degree(node) > 0
+        )
+        return tuple(sorted(name for name in read if name not in (ROW_SET, *PATH_COLUMNS)))
 
     def upstream(
         self, node: str, depth: int | None = None, *, include_filters: bool = True
