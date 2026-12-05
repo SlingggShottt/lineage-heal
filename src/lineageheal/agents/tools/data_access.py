@@ -15,7 +15,7 @@ import zipfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,8 @@ DATE_COLUMNS = (
 FILE_DATE_COLUMN = "_trade_date"
 FILE_COLUMN = "_source_file"
 # The model the corporate actions tool reads, and the columns of it worth showing an agent.
+# Every stored raw file with the time silver took as its arrival (D-26); built by each dbt run.
+RAW_VERSIONS_MODEL = "brz_meta__raw_file_versions"
 ACTIONS_MODEL = "slv_nse__corporate_actions"
 ACTION_COLUMNS = (
     "ex_date", "symbol", "series", "action_type", "subject", "cash_amount_inr",
@@ -313,6 +315,25 @@ class Warehouse:
         with self._connect() as connection:
             result = connection.execute(sql, params).fetchall()
         return [dict(zip(chosen, row, strict=True)) for row in result]
+
+    def republished_versions(self) -> list[tuple[str, str, date, str, datetime]]:
+        """Every version of each raw file stored more than once, with the time silver used.
+
+        Rows are `(source, dataset, trade_date, version, arrived_at)`, ordered by day. Only days
+        with a choice to make are read, which is a handful against hundreds of days.
+
+        Raises:
+            DataAccessError: The warehouse or its versions table cannot be read.
+        """
+        table = self.table(RAW_VERSIONS_MODEL)
+        # The name comes from the catalogue; nothing in the query comes from outside.
+        sql = (
+            f"select source, dataset, trade_date, version, arrived_at from {table.qualified}"  # noqa: S608
+            " qualify count(*) over (partition by source, dataset, trade_date) > 1"
+            " order by source, dataset, trade_date, version"
+        )
+        with self._connect() as connection:
+            return [tuple(row) for row in connection.execute(sql).fetchall()]
 
     def actions_near(self, symbol: str, start: date, end: date, limit: int) -> list[dict[str, Any]]:
         """Corporate actions for a symbol with an ex-date from `start` to `end`, earliest first."""

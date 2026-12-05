@@ -2,15 +2,21 @@
 
 The first step of the Detector is deterministic and reads no clock. dbt test failures, model
 errors, anomaly monitors and missing expected files already arrive as dbt signals (LH-034,
-D-37), because the monitors and the expected-file check are dbt tests. The one source dbt knows
-nothing about is a download that failed before dbt ran, which only the ingestion log records.
+D-37), because the monitors and the expected-file check are dbt tests. dbt knows nothing of the
+ingestion log, so two kinds come from here: a download that failed before dbt ran, and a
+republished day where silver kept a different version from the one the log says arrived last.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import Protocol
 
+import structlog
+
+from lineageheal.agents.detector.versions import FileVersion, check_versions
+from lineageheal.agents.tools.data_access import DataAccessError
 from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
 from lineageheal.store.ingestion_log import IngestionAttempt, IngestionLogRepository
 from lineageheal.store.runs import RunRepository
@@ -21,6 +27,16 @@ DEFAULT_LOOKBACK = timedelta(days=7)
 
 # Longest error text kept in a signal; the log already truncates, this keeps messages readable.
 _MAX_ERROR_CHARS = 300
+
+log = structlog.get_logger(__name__)
+
+
+class VersionSource(Protocol):
+    """Where the arrival times silver used are read from: the warehouse the run built."""
+
+    def republished_versions(self) -> list[tuple[str, str, date, str, datetime]]:
+        """Every version of each day stored more than once, with its arrival time."""
+        ...
 
 
 def ingestion_signals(
@@ -68,11 +84,17 @@ class SignalCollector:
         ingestion: IngestionLogRepository,
         *,
         lookback: timedelta = DEFAULT_LOOKBACK,
+        versions: VersionSource | None = None,
     ) -> None:
-        """Create a collector over the run store and the ingestion log."""
+        """Create a collector over the run store and the ingestion log.
+
+        With `versions`, silver's choice of each republished file is also checked against the
+        log; without it that check is left out.
+        """
         self._runs = runs
         self._ingestion = ingestion
         self._lookback = lookback
+        self._versions = versions
 
     def collect(self, summary: RunSummary, *, artifacts_prefix: str | None = None) -> list[Signal]:
         """Record the run, add its ingestion signals and return all of its signals.
@@ -93,5 +115,31 @@ class SignalCollector:
             since=summary.generated_at - self._lookback, until=summary.generated_at
         )
         found = ingestion_signals(attempts, run_id=summary.run_id, detected_at=summary.generated_at)
+        found += self._version_signals(summary)
         self._runs.add_signals(summary.run_id, found)
         return self._runs.signals_for(summary.run_id)
+
+    def _version_signals(self, summary: RunSummary) -> tuple[Signal, ...]:
+        if self._versions is None:
+            return ()
+        try:
+            rows = self._versions.republished_versions()
+        except DataAccessError as exc:
+            # A missing or locked warehouse must not stop detection of everything else; the check
+            # is a cross-check, and the warning says it did not run.
+            log.warning("version check skipped", run_id=summary.run_id, reason=str(exc))
+            return ()
+        check = check_versions(
+            (FileVersion(*row) for row in rows),
+            self._ingestion.stored_versions,
+            run_id=summary.run_id,
+            detected_at=summary.generated_at,
+        )
+        log.info(
+            "version check",
+            run_id=summary.run_id,
+            judged=check.judged,
+            skipped=check.skipped,
+            conflicts=len(check.signals),
+        )
+        return check.signals

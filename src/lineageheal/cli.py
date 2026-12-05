@@ -17,6 +17,7 @@ from typing import Annotated
 import typer
 
 from lineageheal.agents.graph import HealDependencies, run_heal_report
+from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.agents.wiring import (
     REPO_ROOT,
     Detection,
@@ -520,7 +521,9 @@ def detect(
                 client: LLMClient | None = build_client(settings)
             except ConfigurationError:
                 client = None
-            detection = detect_run(engine, store, run_id, client)
+            detection = detect_run(
+                engine, store, run_id, client, warehouse=Warehouse(settings.warehouse_path)
+            )
         finally:
             engine.dispose()
     if client is None:
@@ -580,7 +583,15 @@ def heal(
             holder: list[Detection] = []
 
             def detect_step() -> list[int]:
-                holder.append(detect_run(engine, store, run_id, client))
+                holder.append(
+                    detect_run(
+                        engine,
+                        store,
+                        run_id,
+                        client,
+                        warehouse=Warehouse(settings.warehouse_path),
+                    )
+                )
                 return [item.incident.id for item in holder[0].detected]
 
             deps = HealDependencies(

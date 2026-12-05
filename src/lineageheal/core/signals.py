@@ -23,6 +23,10 @@ class SignalKind(StrEnum):
     # A download that failed, found in the ingestion log rather than a dbt run. It is the only
     # kind with no model of its own: it names the feed and the trade date instead.
     INGESTION_ERROR = "ingestion_error"
+    # A republished day where silver kept a different version from the one the ingestion log says
+    # arrived last, because file times no longer match arrival (a copied or restored raw zone).
+    # Like a failed download it names the feed and the trade date rather than a model.
+    VERSION_CONFLICT = "version_conflict"
 
 
 class Severity(StrEnum):

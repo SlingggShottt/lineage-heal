@@ -24,6 +24,7 @@ from lineageheal.agents.fixer.verify import verify_incident
 from lineageheal.agents.graph import run_heal_report
 from lineageheal.agents.graph.nodes import HealDependencies
 from lineageheal.agents.graph.state import OutcomeKind
+from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.agents.wiring import REPO_ROOT, Detection, build_investigator, detect_run
 from lineageheal.benchmark.knowledge import BENCH_NAMESPACE
 from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario
@@ -152,7 +153,15 @@ class LineageHealSystem:
         holder: list[Detection] = []
 
         def detect_step() -> list[int]:
-            holder.append(detect_run(engine, store, scenario.run_id, self._client))
+            holder.append(
+                detect_run(
+                    engine,
+                    store,
+                    scenario.run_id,
+                    self._client,
+                    warehouse=Warehouse(scenario.warehouse),
+                )
+            )
             return [item.incident.id for item in holder[0].detected]
 
         deps = HealDependencies(

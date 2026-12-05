@@ -306,7 +306,9 @@ models:
       latest version of a republished file. Arrival time is the file's modification time, read
       from the storage layer without opening the file; raw objects are write-once, so it is when
       that version was stored. The ingestion log holds the same fact as the authoritative
-      record.
+      record, and copying or restoring a raw zone resets file times but not the log, so after
+      each run the Detector compares silver's pick for every republished day with the log's
+      and raises a version_conflict signal where they differ (D-102).
     data_tests:
       - unique_combination:
           arguments:

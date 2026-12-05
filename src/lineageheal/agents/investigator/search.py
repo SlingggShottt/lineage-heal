@@ -61,7 +61,8 @@ def _dates_call(group: SignalGroup) -> tuple[str, dict[str, Any]] | None:
 
 
 def _call_for(signal: Signal) -> tuple[str, dict[str, Any]] | None:
-    if signal.kind is SignalKind.INGESTION_ERROR:
+    # Both name a feed and day, and that day's log lists every attempt and stored version.
+    if signal.kind in (SignalKind.INGESTION_ERROR, SignalKind.VERSION_CONFLICT):
         source, dataset, day = signal.name.split("/", 2)
         return "get_ingestion_log", {"source": source, "dataset": dataset, "trade_date": day}
     if signal.model is None and signal.unique_id is None:

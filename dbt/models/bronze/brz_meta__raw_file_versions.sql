@@ -6,7 +6,6 @@ files as (
 
 -- Path and file name carry the identity: raw/source=<s>/dataset=<d>/trade_date=<date>/<hash>__<name>.
 -- Reading them with patterns keeps this model independent of the readers' partition detection.
--- TODO(LH-086): reconcile last_modified with the ingestion log, which is the authoritative record.
 versions as (
     select
         regexp_extract(filename, 'source=([^/]+)/', 1) as source,

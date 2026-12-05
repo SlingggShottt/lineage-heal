@@ -4,7 +4,7 @@ import gzip
 import io
 import json
 import zipfile
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
@@ -171,3 +171,30 @@ def test_a_column_with_a_quote_in_its_name_is_quoted_safely(warehouse_file: Path
     rows = warehouse.sample(table, columns=['odd"name'], day=None, match=('odd"name', "a"), limit=5)
 
     assert rows == [{'odd"name': "a"}]
+
+
+def test_only_days_stored_more_than_once_are_read_for_the_version_check(tmp_path: Path) -> None:
+    path = tmp_path / "w.duckdb"
+    connection = duckdb.connect(str(path))
+    connection.execute("create schema bronze")
+    connection.execute(
+        "create table bronze.brz_meta__raw_file_versions (source varchar, dataset varchar,"
+        " trade_date date, version varchar, file_path varchar, size_bytes bigint,"
+        " arrived_at timestamptz)"
+    )
+    connection.execute(
+        "insert into bronze.brz_meta__raw_file_versions values"
+        " ('nse', 'corporate_actions', date '2026-12-04', 'bb', 'p2', 1,"
+        "  timestamptz '2026-12-04 18:00:00+00'),"
+        " ('nse', 'corporate_actions', date '2026-12-04', 'aa', 'p1', 1,"
+        "  timestamptz '2026-12-04 09:00:00+00'),"
+        " ('amfi', 'navall', date '2026-12-04', 'cc', 'p3', 1,"
+        "  timestamptz '2026-12-04 09:00:00+00')"
+    )
+    connection.close()
+
+    rows = Warehouse(path).republished_versions()
+
+    assert [(r[0], r[3]) for r in rows] == [("nse", "aa"), ("nse", "bb")]
+    assert rows[0][2] == date(2026, 12, 4)
+    assert rows[1][4] == datetime(2026, 12, 4, 18, 0, tzinfo=UTC)
