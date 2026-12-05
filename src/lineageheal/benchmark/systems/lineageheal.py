@@ -115,6 +115,7 @@ class LineageHealSystem:
                 max_changed_lines=settings.fixer_max_changed_lines,
             ),
             max_llm_calls=settings.fixer_max_llm_calls,
+            max_prompt_tokens=settings.fixer_max_prompt_tokens,
         )
         sandbox = Sandbox(
             root,

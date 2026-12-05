@@ -232,7 +232,7 @@ The application image runs as an unprivileged user, installs exactly what `uv.lo
 | MotherDuck (Lite) | 10 GB storage, 10 CU-hours/month, 3 users | Daily incremental runs | Benchmark runs on local DuckDB (D-11); usage checked weekly |
 | Neon | 100 CU-hours and 0.5 GB per project; scales to zero after 5 min idle | Under 0.3 GB | Separate projects for production and benchmark; retention policy on lineage events |
 | Gemini API | Flash and Flash-Lite free; per-project limits shown in AI Studio | Development + about 1,500–2,500 calls for the full benchmark | Client-side rate limiter; only public data is sent |
-| Groq | Free with per-model limits (commonly 30 RPM / 1,000 RPD) | Fallback only | Same rate limiter |
+| Groq | Free with per-model limits (commonly 30 RPM / 1,000 RPD; `openai/gpt-oss-120b` allowed 8,000 tokens per minute, and a single larger request is refused with HTTP 413 (LH-126)) | Fallback only | Same rate limiter |
 | LangSmith | 1 seat, 5,000 traces/month, 14-day retention | A few hundred traces per month | Each developer uses a personal account; tracing off in unit tests; metrics persisted to Postgres |
 | Render | 512 MB web service, spins down after 15 min, ~1 min to wake | Demo API | Warm-up request before demos |
 | Cloudflare Pages | Free static hosting with a monthly build quota | Dashboard | Build only from `main` |

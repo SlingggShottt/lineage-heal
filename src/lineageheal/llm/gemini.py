@@ -21,6 +21,7 @@ from lineageheal.llm.types import (
     LLMRequest,
     ModelTier,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
 )
 
@@ -85,6 +86,10 @@ class GeminiProvider:
             raise RateLimitedError("gemini quota reached", retry_after=_retry_after(response))
         if response.status_code >= 500:
             raise ServerError(f"gemini failed with status {response.status_code}")
+        if response.status_code == 413:
+            raise RequestTooLargeError(
+                f"gemini cannot take a request this large: {self._scrub(_error_message(response))}"
+            )
         if response.status_code >= 400:
             raise BadRequestError(
                 f"gemini rejected the request ({response.status_code}): "

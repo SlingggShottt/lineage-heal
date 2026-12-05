@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     fixer_max_llm_calls: int = Field(default=2, ge=1)
     fixer_max_files: int = Field(default=4, ge=1)
     fixer_max_changed_lines: int = Field(default=120, ge=1)
+    # The largest Fixer prompt, in estimated tokens (LH-126). Groq's free tier refuses any single
+    # request above 8,000 tokens a minute, and this leaves room under that for the reply.
+    fixer_max_prompt_tokens: int = Field(default=6000, ge=500)
     # Patches tried in the sandbox before giving up (FR-FIX-03); a failed one's output goes back
     # to the model. One `dbt build` may run this long before it is stopped.
     fixer_max_attempts: int = Field(default=2, ge=1)

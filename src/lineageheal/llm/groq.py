@@ -18,6 +18,7 @@ from lineageheal.llm.types import (
     Completion,
     LLMRequest,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
 )
 
@@ -25,6 +26,9 @@ _BASE_URL = "https://api.groq.com/openai/v1"
 # Groq answers 400 with this code when the model's output was not valid JSON. Another attempt
 # can succeed, so it is treated as a transient failure rather than a rejected request.
 _INVALID_JSON_CODE = "json_validate_failed"
+# A request longer than the model's context window. Like a 413 (a request above the free tier's
+# tokens per minute), it is about this provider's limits, so another provider may accept it.
+_TOO_LONG_CODE = "context_length_exceeded"
 
 
 class GroqProvider:
@@ -82,6 +86,11 @@ class GroqProvider:
             code, message = _error(response)
             if code == _INVALID_JSON_CODE:
                 raise ServerError("groq returned output that was not valid JSON")
+            if response.status_code == 413 or code == _TOO_LONG_CODE:
+                raise RequestTooLargeError(
+                    f"groq cannot take a request this large ({response.status_code}): "
+                    f"{self._scrub(message)}"
+                )
             raise BadRequestError(
                 f"groq rejected the request ({response.status_code}): {self._scrub(message)}"
             )

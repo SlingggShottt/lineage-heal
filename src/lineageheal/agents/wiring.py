@@ -138,6 +138,7 @@ def build_fixing(
             REPO_ROOT,
             limits=limits,
             max_llm_calls=settings.fixer_max_llm_calls,
+            max_prompt_tokens=settings.fixer_max_prompt_tokens,
         ),
         sandbox=Sandbox(
             REPO_ROOT,
