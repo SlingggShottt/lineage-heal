@@ -90,6 +90,7 @@ class LineageRepository:
                                 "target": edge.target,
                                 "kind": edge.kind.value,
                                 "inferred": edge.inferred,
+                                "alternatives": edge.alternatives,
                             }
                             for edge in graph.edges
                         ],
@@ -172,7 +173,7 @@ class LineageRepository:
             for row in session.scalars(select(NodeRow).where(NodeRow.version == version))
         ]
         edges = [
-            LineageEdge(row.source, row.target, EdgeKind(row.kind), row.inferred)
+            LineageEdge(row.source, row.target, EdgeKind(row.kind), row.inferred, row.alternatives)
             for row in session.scalars(select(EdgeRow).where(EdgeRow.version == version))
         ]
         # Both are ordered dataclasses, and the builder sorts them the same way, so a loaded

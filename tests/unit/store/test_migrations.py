@@ -32,8 +32,8 @@ def blank_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'blank.db'}"
 
 
-def test_the_newest_revision_allows_one_decision_per_fix() -> None:
-    assert head_revision() == "0010"
+def test_the_newest_revision_records_lineage_alternatives() -> None:
+    assert head_revision() == "0011"
 
 
 def test_a_fresh_database_has_no_revision_until_upgraded(blank_url: str) -> None:
@@ -41,7 +41,7 @@ def test_a_fresh_database_has_no_revision_until_upgraded(blank_url: str) -> None
 
     upgrade_database(blank_url)
 
-    assert current_revision(blank_url) == "0010"
+    assert current_revision(blank_url) == "0011"
 
 
 def test_upgrading_creates_the_ingestion_log_with_its_indexes(blank_url: str) -> None:
@@ -106,7 +106,7 @@ def test_upgrading_twice_changes_nothing(blank_url: str) -> None:
     upgrade_database(blank_url)
     upgrade_database(blank_url)
 
-    assert current_revision(blank_url) == "0010"
+    assert current_revision(blank_url) == "0011"
 
 
 def test_downgrading_removes_the_tables(blank_url: str) -> None:
@@ -142,7 +142,7 @@ def test_a_percent_sign_in_the_database_path_survives(tmp_path: Path) -> None:
 
     upgrade_database(url)
 
-    assert current_revision(url) == "0010"
+    assert current_revision(url) == "0011"
 
 
 def test_the_plain_alembic_command_reads_the_url_from_the_environment(
@@ -153,7 +153,7 @@ def test_the_plain_alembic_command_reads_the_url_from_the_environment(
 
     alembic_main(argv=["-c", "alembic.ini", "upgrade", "head"])
 
-    assert current_revision(blank_url) == "0010"
+    assert current_revision(blank_url) == "0011"
 
 
 def test_the_plain_alembic_command_says_what_is_missing_without_a_url(
@@ -302,3 +302,39 @@ def test_the_offline_sql_enables_pgvector_and_adds_the_search_indexes() -> None:
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
     assert "USING hnsw (embedding vector_cosine_ops)" in sql
     assert "USING gin (to_tsvector('english', text))" in sql
+
+
+def test_stored_lineage_edges_keep_their_meaning_across_the_alternatives_column(
+    blank_url: str,
+) -> None:
+    upgrade_database(blank_url, "0010")
+    engine = create_db_engine(blank_url)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO lineage_version (version, activated_at, node_count, edge_count) "
+                "VALUES ('v1', '2026-12-05 10:00:00.000000', 2, 1)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO lineage_node (version, node_id, table_name, column_name, kind) VALUES "
+                "('v1', 'raw.a.f.x', 'raw.a.f', 'x', 'raw'), ('v1', 'b.y', 'b', 'y', 'model')"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO lineage_edge (version, source, target, kind, inferred) "
+                "VALUES ('v1', 'raw.a.f.x', 'b.y', 'direct', false)"
+            )
+        )
+
+    upgrade_database(blank_url)
+    with engine.begin() as connection:
+        # An old edge is read as needed on its own, which is what it meant.
+        assert connection.execute(text("SELECT alternatives FROM lineage_edge")).one() == (None,)
+
+    downgrade_database(blank_url, "0010")
+    with engine.begin() as connection:
+        assert connection.execute(text("SELECT count(*) FROM lineage_edge")).scalar_one() == 1
+    engine.dispose()

@@ -14,6 +14,10 @@ as a whole, linked to every one of its columns.
 
 A model that cannot be traced is not skipped: it gets table-level edges marked `inferred`, so a
 walk upstream still reaches its parents, only without column precision.
+
+A column computed with `coalesce` over several upstream columns, one in each argument, needs only
+one of them: a fix for a renamed raw column reads both names this way (LH-128). Those edges carry a
+shared `alternatives` label, unless a member is also read some other way for the same column.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import Any
 
@@ -47,7 +52,7 @@ DIALECT = "duckdb"
 _FILE_TABLE = "__raw_file__"
 # Raise this when the builder starts reading the same manifest differently. It is part of the
 # version, so a graph stored by an older builder is replaced instead of reused.
-_BUILDER_REVISION = 2
+_BUILDER_REVISION = 3
 
 # When a column reaches a target several ways, the strongest relationship is kept.
 _STRENGTH = {EdgeKind.DIRECT: 0, EdgeKind.TRANSFORM: 1, EdgeKind.AGGREGATE: 2}
@@ -97,6 +102,8 @@ class _Builder:
         self._nodes: dict[str, LineageNode] = {}
         self._data_edges: dict[tuple[str, str], tuple[EdgeKind, bool]] = {}
         self._filter_edges: set[LineageEdge] = set()
+        # The alternatives label of a (source, target) data edge, when it has one.
+        self._alternatives: dict[tuple[str, str], str] = {}
         # Column names per model, in the shape sqlglot wants, filled in dependency order.
         self._schema: dict[str, object] = {}
 
@@ -110,7 +117,7 @@ class _Builder:
             else:
                 self._add_model(uid, table)
         edges = {
-            LineageEdge(src, tgt, kind, inferred)
+            LineageEdge(src, tgt, kind, inferred, self._alternatives.get((src, tgt)))
             for (src, tgt), (kind, inferred) in self._data_edges.items()
         }
         edges |= self._filter_edges | set(self._file_edges())
@@ -178,7 +185,7 @@ class _Builder:
         name = model["name"]
         self._node(name, ROW_SET, NodeKind.MODEL)
         try:
-            columns, data, filters = self._trace(model)
+            columns, data, filters, alternatives = self._trace(model)
         except (_UntraceableError, sqlglot.errors.SqlglotError, KeyError, ValueError):
             declared = list(model.get("columns", {}))
             self._schema[name] = dict.fromkeys(declared, "text")
@@ -191,6 +198,8 @@ class _Builder:
             self._node(name, column, NodeKind.MODEL)
         for source, target, kind in data:
             self._link(source, target, kind)
+        for source, target, label in alternatives:
+            self._alternatives[(source, target)] = label
         for source in filters:
             self._filter_edges.add(
                 LineageEdge(source, f"{name}.{ROW_SET}", EdgeKind.FILTER, inferred=False)
@@ -215,7 +224,7 @@ class _Builder:
 
     def _trace(
         self, model: Mapping[str, Any]
-    ) -> tuple[list[str], list[tuple[str, str, EdgeKind]], set[str]]:
+    ) -> tuple[list[str], list[tuple[str, str, EdgeKind]], set[str], list[tuple[str, str, str]]]:
         sql = model.get("compiled_code")
         if not sql:
             raise _UntraceableError("the manifest has no compiled SQL; run `dbt compile`")
@@ -236,16 +245,25 @@ class _Builder:
         columns = list(qualified.named_selects)
 
         data: list[tuple[str, str, EdgeKind]] = []
+        alternatives: list[tuple[str, str, str]] = []
         for column in columns:
+            target = f"{name}.{column}"
             root = lineage(column, sql, schema, dialect=DIALECT)
-            for leaf, kind in _leaves(root):
-                data.append((self._resolve(leaf, raw), f"{name}.{column}", kind))
+            leaves = [(self._resolve(leaf, raw), kind) for leaf, kind in _leaves(root)]
+            data += [(source, target, kind) for source, kind in leaves]
+            # A member reached a second way is needed for that other use, so it stays required.
+            paths = Counter(source for source, _ in leaves)
+            for group in _coalesce_groups(root):
+                members = [self._resolve(leaf, raw) for leaf in group]
+                if len(set(members)) == len(members) and all(paths[m] == 1 for m in members):
+                    label = " | ".join(sorted(members))
+                    alternatives += [(member, target, label) for member in members]
 
         filters: set[str] = set()
         for scope in traverse_scope(qualified):
             for ref in _filter_columns(scope):
                 filters |= self._filter_sources(qualified, scope, ref, raw, schema)
-        return columns, data, filters
+        return columns, data, filters, alternatives
 
     # -- resolving what the trace ends at --------------------------------------------------
 
@@ -378,6 +396,40 @@ def _leaves(node: Node, inherited: EdgeKind = EdgeKind.DIRECT) -> Iterator[tuple
     kind = max(inherited, _expression_kind(node.expression), key=_STRENGTH.__getitem__)
     for child in node.downstream:
         yield from _leaves(child, kind)
+
+
+def _coalesce_groups(node: Node) -> Iterator[list[Node]]:
+    """Leaves that stand in for each other: the arguments of a `coalesce`, one column each.
+
+    An argument counts only if it reads exactly one column, which traces to exactly one leaf; a
+    `coalesce` with a constant, or an argument combining columns, is no group, because its columns
+    are not interchangeable.
+    """
+    if not node.downstream:
+        return
+    children = {child.name.replace('"', "").lower(): child for child in node.downstream}
+    # A column also used outside the `coalesce`, as in `coalesce(a, b) || a`, is needed anyway.
+    mentions = Counter(_column_key(column) for column in node.expression.find_all(exp.Column))
+    for coalesce in node.expression.find_all(exp.Coalesce):
+        group: list[Node] = []
+        for argument in (coalesce.this, *coalesce.expressions):
+            columns = list(argument.find_all(exp.Column))
+            key = _column_key(columns[0]) if len(columns) == 1 else None
+            child = children.get(key) if key is not None and mentions[key] == 1 else None
+            leaves = [leaf for leaf, _ in _leaves(child)] if child is not None else []
+            if len(leaves) != 1:
+                group = []
+                break
+            group.append(leaves[0])
+        if len(group) >= 2:
+            yield group
+    for child in node.downstream:
+        yield from _coalesce_groups(child)
+
+
+def _column_key(column: exp.Column) -> str:
+    """How sqlglot names the trace node of a qualified column: `table.column`, lower case."""
+    return f"{column.table}.{column.name}".lower()
 
 
 def _filter_columns(scope: Scope) -> Iterator[exp.Column]:

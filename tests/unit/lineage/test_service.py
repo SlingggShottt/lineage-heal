@@ -179,11 +179,69 @@ def raw_file_graph() -> LineageService:
     return LineageService(LineageGraph("v1", tuple(nodes), tuple(edges)))
 
 
-def test_the_columns_read_from_a_raw_file_are_those_inside_it_that_a_model_uses() -> None:
+def test_the_columns_needed_from_a_raw_file_are_those_inside_it_that_a_model_uses() -> None:
     # Not the file as a whole, nor a column nothing reads, nor what comes from the file's path.
-    assert raw_file_graph().columns_read_from("raw.p.f") == ("Price", "Ratio 1.5", "Series")
+    assert raw_file_graph().requirements_from("raw.p.f") == (
+        ("Price",),
+        ("Ratio 1.5",),
+        ("Series",),
+    )
 
 
 @pytest.mark.parametrize("table", ["raw.p.unknown", "brz"], ids=["unknown file", "a model"])
-def test_no_columns_are_listed_for_what_is_not_a_known_raw_file(table: str) -> None:
-    assert raw_file_graph().columns_read_from(table) == ()
+def test_nothing_is_needed_from_what_is_not_a_known_raw_file(table: str) -> None:
+    assert raw_file_graph().requirements_from(table) == ()
+
+
+def renamed_column_graph(*extra: LineageEdge) -> LineageService:
+    """A bronze model reading a renamed column under both names, as a fix does (LH-128)."""
+    label = "raw.p.f.NAV | raw.p.f.Net Asset Value"
+    nodes = [
+        LineageNode("raw.p.f", "NAV", NodeKind.RAW),
+        LineageNode("raw.p.f", "Net Asset Value", NodeKind.RAW),
+        LineageNode("raw.q.g", "Other", NodeKind.RAW),
+        LineageNode("brz", "nav_inr", NodeKind.MODEL),
+        LineageNode("brz", "*", NodeKind.MODEL),
+        LineageNode("other", "nav", NodeKind.MODEL),
+    ]
+    edges = [
+        LineageEdge("raw.p.f.NAV", "brz.nav_inr", EdgeKind.TRANSFORM, alternatives=label),
+        LineageEdge("raw.p.f.Net Asset Value", "brz.nav_inr", EdgeKind.TRANSFORM, False, label),
+        LineageEdge("raw.p.f.Net Asset Value", "brz.*", EdgeKind.FILTER),
+        *extra,
+    ]
+    return LineageService(LineageGraph("v1", tuple(nodes), tuple(edges)))
+
+
+def test_columns_read_as_alternatives_are_one_requirement() -> None:
+    # The filter edge does not make the old name needed on its own: it also gives a value.
+    assert renamed_column_graph().requirements_from("raw.p.f") == (("NAV", "Net Asset Value"),)
+
+
+def test_a_column_another_model_reads_on_its_own_is_still_needed_on_its_own() -> None:
+    plain = LineageEdge("raw.p.f.NAV", "other.nav", EdgeKind.DIRECT)
+
+    assert renamed_column_graph(plain).requirements_from("raw.p.f") == (
+        ("NAV",),
+        ("NAV", "Net Asset Value"),
+    )
+
+
+def test_alternatives_that_another_file_can_satisfy_ask_nothing_of_this_one() -> None:
+    label = "raw.p.f.NAV | raw.q.g.Other"
+    service = LineageService(
+        LineageGraph(
+            "v1",
+            (
+                LineageNode("raw.p.f", "NAV", NodeKind.RAW),
+                LineageNode("raw.q.g", "Other", NodeKind.RAW),
+                LineageNode("brz", "nav_inr", NodeKind.MODEL),
+            ),
+            (
+                LineageEdge("raw.p.f.NAV", "brz.nav_inr", EdgeKind.TRANSFORM, False, label),
+                LineageEdge("raw.q.g.Other", "brz.nav_inr", EdgeKind.TRANSFORM, False, label),
+            ),
+        )
+    )
+
+    assert service.requirements_from("raw.p.f") == ()

@@ -257,3 +257,51 @@ def test_the_same_manifest_gives_the_same_graph() -> None:
     sql = "select price as a, qty as b from parent where qty > 0"
 
     assert build_lineage(manifest(sql)) == build_lineage(manifest(sql))
+
+
+# --- Columns read as alternatives (LH-128) -------------------------------------------------------
+
+
+def alternatives(graph: LineageGraph, target: str) -> dict[str, str | None]:
+    return {e.source: e.alternatives for e in graph.edges if e.target == target}
+
+
+def test_a_renamed_column_read_under_both_names_is_one_group() -> None:
+    """The fix two live runs wrote for AMFI's renamed NAV column, in the star-over-file shape."""
+    graph = build_lineage(
+        manifest(
+            "select price from parent",
+            parent_sql=star_parent('cast(coalesce("Qty", "Quantity") as int) as qty'),
+        )
+    )
+
+    label = "raw.pub.files.Qty | raw.pub.files.Quantity"
+    assert alternatives(graph, "parent.qty") == {
+        "raw.pub.files.Qty": label,
+        "raw.pub.files.Quantity": label,
+    }
+    assert alternatives(graph, "parent.price") == {"raw.pub.files.Unit Price": None}
+
+
+@pytest.mark.parametrize(
+    "qty",
+    [
+        'coalesce("Qty", 0) as qty',
+        'coalesce("Qty" + "Quantity", "Qty") as qty',
+        'coalesce("Qty", "Quantity") + "Qty" as qty',
+    ],
+    ids=["a constant", "an argument of two columns", "also read outside it"],
+)
+def test_a_coalesce_whose_columns_are_not_interchangeable_makes_no_group(qty: str) -> None:
+    graph = build_lineage(manifest("select price from parent", parent_sql=star_parent(qty)))
+
+    assert set(alternatives(graph, "parent.qty").values()) == {None}
+
+
+def test_a_coalesce_of_model_columns_is_a_group_too() -> None:
+    graph = build_lineage(manifest("select coalesce(price, qty) as a from parent"))
+
+    assert alternatives(graph, "child.a") == {
+        "parent.price": "parent.price | parent.qty",
+        "parent.qty": "parent.price | parent.qty",
+    }
