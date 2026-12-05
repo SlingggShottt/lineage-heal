@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     gemini_requests_per_minute: float = Field(default=10.0, gt=0)
     groq_requests_per_minute: float = Field(default=20.0, gt=0)
+    # Tokens a provider allows per minute, which the client paces calls by (LH-129); 0 means no
+    # pacing. Groq's free tier allowed 8,000 for openai/gpt-oss-120b. Gemini's limits differ by
+    # project and are shown in AI Studio, so it is not paced unless set.
+    gemini_tokens_per_minute: int = Field(default=0, ge=0)
+    groq_tokens_per_minute: int = Field(default=8000, ge=0)
     # Which provider to try first. A provider with no key is left out, so one key is enough.
     llm_provider_order: str = "gemini,groq"
     # How long a struggling provider may hold a call up before the next one is tried (LH-114): one

@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.fake import FakeProvider
-from lineageheal.llm.limiter import TokenBucket
+from lineageheal.llm.limiter import TokenBucket, TokenWindow
 from lineageheal.llm.types import (
     BadRequestError,
     LLMRequest,
@@ -327,3 +327,66 @@ def test_a_request_too_large_does_not_start_a_cooldown() -> None:
     assert llm.complete(REQUEST).provider == "large"
     # The small provider is healthy, so the next (smaller) request still goes to it first.
     assert llm.complete(REQUEST).provider == "small"
+
+
+# --- Tokens per minute (LH-129) -----------------------------------------------------------------
+
+
+def paced(*providers: tuple[FakeProvider, TokenWindow | None], clock: Clock) -> LLMClient:
+    return LLMClient(
+        [Endpoint(p, TokenBucket(6000, capacity=100), window) for p, window in providers],
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+
+def test_a_call_the_minute_has_no_room_for_waits_when_there_is_nowhere_else() -> None:
+    clock = Clock()
+    window = TokenWindow(3000, clock=clock)
+    window.record(2500)  # an investigation's calls, a moment ago
+    groq = FakeProvider("groq", ["the patch"])
+
+    answer = paced((groq, window), clock=clock).complete(REQUEST)
+
+    assert answer.text == "the patch"
+    assert clock.now == 60.0  # the earlier tokens had to leave the minute first
+
+
+def test_with_another_provider_a_spent_minute_sends_the_call_there_at_once() -> None:
+    clock = Clock()
+    window = TokenWindow(3000, clock=clock)
+    window.record(2500)
+    groq = FakeProvider("groq", ["unused"])
+    gemini = FakeProvider("gemini", ["from gemini"])
+
+    answer = paced((groq, window), (gemini, None), clock=clock).complete(REQUEST)
+
+    assert answer.provider == "gemini"
+    assert groq.requests == []
+    assert clock.now == 0.0
+
+
+def test_a_request_larger_than_a_whole_minute_is_never_sent_to_that_provider() -> None:
+    clock = Clock()
+    groq = FakeProvider("groq", ["unused"])
+    gemini = FakeProvider("gemini", ["from gemini"])
+    huge = LLMRequest(prompt="x" * 3500)  # about 1,000 tokens plus 1,000 for the reply
+
+    answer = paced((groq, TokenWindow(1500, clock=clock)), (gemini, None), clock=clock).complete(
+        huge
+    )
+
+    assert answer.provider == "gemini"
+    assert groq.requests == []
+
+
+def test_the_tokens_a_provider_reports_count_against_its_minute() -> None:
+    clock = Clock()
+    window = TokenWindow(1000, clock=clock)
+    groq = FakeProvider("groq", ["four words of answer"])
+
+    paced((groq, window), clock=clock).complete(LLMRequest(prompt="a b c", max_output_tokens=10))
+
+    # Three prompt words and four answer words, as the fake provider reports them.
+    assert window.wait_for(994) == 60.0
+    assert window.wait_for(993) == 0.0

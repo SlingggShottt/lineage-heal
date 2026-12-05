@@ -21,8 +21,9 @@ import structlog
 from pydantic import BaseModel, ValidationError
 from tenacity import RetryCallState, Retrying, retry_if_exception
 
-from lineageheal.llm.limiter import TokenBucket
+from lineageheal.llm.limiter import TokenBucket, TokenWindow
 from lineageheal.llm.provider import Provider
+from lineageheal.llm.tokens import estimate_request_tokens
 from lineageheal.llm.types import (
     Completion,
     LLMError,
@@ -50,10 +51,15 @@ class Usage:
 
 @dataclass(frozen=True, slots=True)
 class Endpoint:
-    """A provider and the limiter that keeps calls to it within its quota."""
+    """A provider and the limiters that keep calls to it within its quota.
+
+    `tokens` paces calls by tokens per minute when the provider limits them (LH-129); None for a
+    provider whose token limit is not a concern.
+    """
 
     provider: Provider
     limiter: TokenBucket
+    tokens: TokenWindow | None = None
 
 
 class LLMClient:
@@ -214,8 +220,38 @@ class LLMClient:
         for attempt in retrying:
             with attempt:
                 endpoint.limiter.acquire()
-                return endpoint.provider.complete(request)
+                self._pace(endpoint, request, has_next=has_next)
+                completion = endpoint.provider.complete(request)
+                if endpoint.tokens is not None:
+                    spent = completion.input_tokens + completion.output_tokens
+                    endpoint.tokens.record(spent or estimate_request_tokens(request))
+                return completion
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _pace(self, endpoint: Endpoint, request: LLMRequest, *, has_next: bool) -> None:
+        """Hold a call until the provider's minute has room for its tokens (LH-129).
+
+        A request larger than the whole minute can never be sent there, so it goes elsewhere as
+        too large. With another provider to go to, waiting for the minute to clear is wasted
+        time, as with a refused quota; with none, the client waits, which is shorter than a
+        refusal and the retries after it.
+        """
+        window = endpoint.tokens
+        if window is None:
+            return
+        needed = estimate_request_tokens(request)
+        name = endpoint.provider.name
+        if needed > window.limit:
+            raise RequestTooLargeError(
+                f"{name} allows {window.limit} tokens a minute; this request is about {needed}"
+            )
+        wait = window.wait_for(needed)
+        if wait <= 0:
+            return
+        if has_next:
+            raise RateLimitedError(f"{name}'s tokens for this minute are spent", retry_after=wait)
+        log.info("llm_waiting_for_tokens", provider=name, seconds=round(wait, 1), tokens=needed)
+        self._sleep(wait)
 
     def _wait(self, state: RetryCallState) -> float:
         error = state.outcome.exception() if state.outcome else None

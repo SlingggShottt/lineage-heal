@@ -35,6 +35,7 @@ from lineageheal.agents.fixer.patch import (
 from lineageheal.agents.prompt_registry import PromptRegistry, untrusted
 from lineageheal.lineage.service import LineageService, UnknownNodeError
 from lineageheal.llm.client import LLMClient
+from lineageheal.llm.tokens import estimate_tokens
 from lineageheal.llm.types import LLMError, LLMRequest, ModelTier
 from lineageheal.store.incidents import StoredIncident
 
@@ -44,12 +45,9 @@ AGENT = "fixer"
 PURPOSE = "patch"
 MAX_CONTEXT_FILES = 6
 FILE_TAG = "file"
-# Token counts are estimated, not measured: no tokenizer is shared by every provider. The refused
-# Fixer request of 30 November was about 4.1 characters per token (dbt SQL and YAML), so 3.5 errs
-# towards dropping a file too many rather than sending a request that is refused.
-CHARACTERS_PER_TOKEN = 3.5
-# The client adds the reply's JSON Schema and an instruction to the system prompt.
-SCHEMA_OVERHEAD_CHARACTERS = len(json.dumps(PatchProposal.model_json_schema())) + 200
+# The client adds the reply's JSON Schema and an instruction to the system prompt. Tokens are
+# estimated the way the client paces calls (`llm.tokens`), so the two never disagree.
+SCHEMA_OVERHEAD_TOKENS = estimate_tokens(json.dumps(PatchProposal.model_json_schema())) + 60
 # How much sandbox output a revised attempt sees, and the shorter cut used to fit a budget.
 FEEDBACK_CHARACTERS = 1500
 SHORT_FEEDBACK_CHARACTERS = 400
@@ -160,7 +158,7 @@ class Fixer:
         for _ in range(self._max_calls):
             fitted = self._fit(render, shown, problem)
             if fitted is None:
-                needed = _estimated_tokens(render(dict(list(shown.items())[:1]), problem, 0))
+                needed = prompt_tokens(render(dict(list(shown.items())[:1]), problem, 0))
                 result.status = FixerStatus.TOO_LARGE
                 result.reason = (
                     f"the root cause's model alone needs about {needed} tokens, over the prompt "
@@ -220,7 +218,7 @@ class Fixer:
                             "fixer_prompt_trimmed",
                             dropped=[path for path in shown if path not in files],
                             feedback_characters=feedback_characters,
-                            estimated_tokens=_estimated_tokens(text),
+                            estimated_tokens=prompt_tokens(text),
                         )
                     return text, files
                 if len(files) == 1:
@@ -229,9 +227,7 @@ class Fixer:
         return None
 
     def _fits(self, text: str) -> bool:
-        return self._max_prompt_tokens is None or (
-            _estimated_tokens(text) <= self._max_prompt_tokens
-        )
+        return self._max_prompt_tokens is None or (prompt_tokens(text) <= self._max_prompt_tokens)
 
     def _check(self, proposal: PatchProposal, shown: dict[str, str]) -> Patch:
         edits = [(edit.path, edit.new_content) for edit in proposal.edits]
@@ -283,9 +279,13 @@ def _table_of(node: str) -> str:
     return node.rsplit(".", 1)[0]
 
 
-def _estimated_tokens(prompt: str) -> int:
-    """Tokens a request with this prompt costs, including the schema the client adds."""
-    return int((len(prompt) + SCHEMA_OVERHEAD_CHARACTERS) / CHARACTERS_PER_TOKEN) + 1
+def prompt_tokens(prompt: str) -> int:
+    """Estimated tokens of a Fixer request with this prompt, with the schema the client adds.
+
+    The reply is not counted: the budget is for what is sent, and the client keeps room for the
+    reply when it paces the call.
+    """
+    return estimate_tokens(prompt) + SCHEMA_OVERHEAD_TOKENS
 
 
 def _feedback(problem: str | None, characters: int = FEEDBACK_CHARACTERS) -> str:
