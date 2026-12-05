@@ -7,6 +7,7 @@ const NAV = [
   { to: "/", label: "Overview", end: true },
   { to: "/incidents", label: "Incidents", end: false },
   { to: "/runbooks", label: "Runbooks", end: false },
+  { to: "/benchmark", label: "Benchmark", end: false },
 ] as const;
 
 /** The frame around every page: skip link, header with navigation and session, main area. */

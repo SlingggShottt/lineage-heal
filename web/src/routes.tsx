@@ -1,6 +1,7 @@
 import type { RouteObject } from "react-router";
 
 import { AppShell } from "@/layout/AppShell";
+import { BenchmarkPage } from "@/pages/BenchmarkPage";
 import { IncidentPage } from "@/pages/IncidentPage";
 import { IncidentsPage } from "@/pages/IncidentsPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -17,6 +18,8 @@ export const routes: RouteObject[] = [
       { path: "incidents/:id", element: <IncidentPage /> },
       { path: "runbooks", element: <RunbooksPage /> },
       { path: "runbooks/:slug", element: <RunbooksPage /> },
+      { path: "benchmark", element: <BenchmarkPage /> },
+      { path: "benchmark/:runId", element: <BenchmarkPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
