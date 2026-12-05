@@ -185,6 +185,61 @@ describe("the benchmark screen", () => {
     expect(rows[1]).toHaveTextContent("80% (38–96%)—");
   });
 
+  it("states each goal in words, and whether a lead is beyond chance", async () => {
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": page([summary(REPORT)]),
+      "/benchmark/runs/r2": { body: REPORT },
+    });
+
+    renderApp("/benchmark", api.fetch);
+
+    const heading = await screen.findByRole("heading", { name: "Goals" });
+    const goals = heading.closest("section") as HTMLElement;
+    expect(goals).toHaveTextContent("G1, root cause found (top 1): 72% against a goal of 70%");
+    expect(goals).toHaveTextContent("Met");
+    expect(goals).toHaveTextContent("95 s against a target of 5.0 min and a limit of 10.0 min");
+    expect(goals).toHaveTextContent(
+      "Schema drift: ahead, 100% against 40% for the rule-based baseline, beyond chance",
+    );
+  });
+
+  it("shows the held-out replay case by case, and a crash as a miss", async () => {
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": page([summary(REPORT)]),
+      "/benchmark/runs/r2": { body: REPORT },
+    });
+
+    renderApp("/benchmark", api.fetch);
+
+    const table = await screen.findByRole("table", { name: /Held-out replay/ });
+    const passed = within(table).getByRole("row", { name: /nse-heldout-002/ });
+    expect(passed).toHaveTextContent("YesYesYesPassed the sandbox2.5 min");
+    const crashed = within(table).getByRole("row", { name: /nse-heldout-001/ });
+    expect(crashed).toHaveTextContent("The system crashed, which counts as a miss");
+  });
+
+  it("says what produced the run, and why goals are missing when LineageHeal was not in it", async () => {
+    const baselinesOnly: Report = { ...REPORT, goals: null };
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": page([summary(baselinesOnly)]),
+      "/benchmark/runs/r2": { body: baselinesOnly },
+    });
+
+    renderApp("/benchmark", api.fetch);
+
+    const heading = await screen.findByRole("heading", { name: "About this run" });
+    const details = heading.closest("section") as HTMLElement;
+    expect(details).toHaveTextContent("standard: openai/gpt-oss-120b at temperature 0");
+    expect(details).toHaveTextContent("investigator.step.v3, fixer.patch.v1");
+    expect(within(details).getByTitle("abcdef0123456789abcdef")).toHaveTextContent("abcdef012345");
+    expect(
+      screen.getByText(/checked only when LineageHeal is one of the systems/),
+    ).toBeInTheDocument();
+  });
+
   it("switches runs with the picker and keeps the choice in the address", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
