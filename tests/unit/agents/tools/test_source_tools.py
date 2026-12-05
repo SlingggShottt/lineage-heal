@@ -121,10 +121,42 @@ def test_the_calendar_says_whether_a_file_was_expected_and_why(registry: ToolReg
     )
 
 
+def test_each_feed_is_judged_by_its_own_calendar(registry: ToolRegistry) -> None:
+    """Friday 16 October 2026 is a bank holiday in the FBIL fixture and a weekday for NSE."""
+    fbil = registry.call("get_calendar", {"source": "fbil", "trade_date": "2026-10-16"})
+    nse = registry.call("get_calendar", {"source": "nse", "trade_date": "2026-10-16"})
+    fbil_on_nse_holiday = registry.call(
+        "get_calendar", {"source": "fbil", "trade_date": "2026-10-20"}
+    )
+
+    assert (fbil.payload["file_expected"], fbil.payload["reason"]) == (False, "holiday")
+    assert fbil.payload["calendar_entry"]["description"] == "No rate in the RBI archive"
+    assert (nse.payload["file_expected"], nse.payload["reason"]) == (True, "weekday")
+    assert (
+        fbil_on_nse_holiday.payload["reason"],
+        fbil_on_nse_holiday.payload["calendar_entry"],
+    ) == (
+        "weekday",
+        None,
+    )
+
+
 def test_a_source_without_a_calendar_rule_is_not_an_option(registry: ToolRegistry) -> None:
-    result = registry.call("get_calendar", {"source": "fbil", "trade_date": "2026-10-16"})
+    result = registry.call("get_calendar", {"source": "ecb", "trade_date": "2026-10-16"})
 
     assert not result.ok
+
+
+def test_the_ingestion_log_can_be_read_for_fbil(engine: Engine, registry: ToolRegistry) -> None:
+    record(engine, 0, source="fbil", dataset="reference_rates", outcome="no_data", object_key=None)
+
+    result = registry.call(
+        "get_ingestion_log",
+        {"source": "fbil", "dataset": "reference_rates", "trade_date": "2026-10-16"},
+    )
+
+    assert result.ok
+    assert [a["outcome"] for a in result.payload["attempts"]] == ["no_data"]
 
 
 def test_knowledge_search_returns_the_closest_sections_with_their_text(

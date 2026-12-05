@@ -81,6 +81,17 @@ def seed(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def fbil_seed(tmp_path: Path) -> Path:
+    """A bank holiday on a day NSE trades, so a tool reading the wrong seed is caught."""
+    path = tmp_path / "calendar_fbil.csv"
+    path.write_text(
+        "calendar_date,status,description,source,recorded_on\n"
+        "2026-10-16,closed,No rate in the RBI archive,observed,2026-11-29\n"
+    )
+    return path
+
+
+@pytest.fixture
 def retriever(engine: Engine) -> Retriever:
     embedder = HashingEmbedder()
     repository = KnowledgeRepository(engine)
@@ -105,14 +116,16 @@ def retriever(engine: Engine) -> Retriever:
 
 
 @pytest.fixture
-def context(summary: RunSummary, engine: Engine, retriever: Retriever, seed: Path) -> ToolContext:
+def context(
+    summary: RunSummary, engine: Engine, retriever: Retriever, seed: Path, fbil_seed: Path
+) -> ToolContext:
     return ToolContext(
         lineage=LineageService(market_graph()),
         manifest=manifest(),
         summary=summary,
         ingestion_log=IngestionLogRepository(engine),
         retriever=retriever,
-        calendar_seed=seed,
+        calendar_seeds={"nse": seed, "fbil": fbil_seed},
     )
 
 

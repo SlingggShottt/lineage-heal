@@ -51,6 +51,9 @@ FBIL_DATASET = FbilReferenceRatesLoader.dataset
 _SEEDS = Path(__file__).resolve().parents[3] / "dbt" / "seeds"
 DEFAULT_SEED = _SEEDS / "seed_calendar_nse.csv"
 FBIL_SEED = _SEEDS / "seed_calendar_fbil.csv"
+# Each feed that follows a calendar, and its seed. AMFI publishes every day and has none; FBIL
+# follows bank holidays, which are not NSE's closures, so no feed may borrow another's seed.
+CALENDAR_SEEDS: Mapping[str, Path] = {NSE_SOURCE: DEFAULT_SEED, FBIL_SOURCE: FBIL_SEED}
 
 SEED_COLUMNS = ("calendar_date", "status", "description", "source", "recorded_on")
 
@@ -349,10 +352,11 @@ def observe_fbil_closures(
 def expectation(source: str, day: date, entries: Sequence[CalendarEntry]) -> tuple[str, bool]:
     """Whether a feed's file is expected on a date, and why, as `slv_meta__calendar` decides it.
 
-    AMFI publishes every day. NSE follows the calendar: a weekday is open and a weekend closed
-    unless the seed lists the date as an exception. The dbt model is what the pipeline checks
-    with; this repeats its rules in Python for the Investigator's calendar tool, which has no
-    warehouse to ask. Change one and the other must change with it.
+    AMFI publishes every day. NSE and FBIL follow a calendar: a weekday is open and a weekend
+    closed unless the seed lists the date as an exception. `entries` must be the source's own
+    seed (`CALENDAR_SEEDS`); FBIL's bank holidays are not NSE's closures. The dbt model is what
+    the pipeline checks with; this repeats its rules in Python for the Investigator's calendar
+    tool, which has no warehouse to ask. Change one and the other must change with it.
 
     Returns:
         The reason (`every_day`, `holiday`, `special_session`, `weekend` or `weekday`) and
@@ -363,7 +367,7 @@ def expectation(source: str, day: date, entries: Sequence[CalendarEntry]) -> tup
     """
     if source == "amfi":
         return "every_day", True
-    if source != "nse":
+    if source not in CALENDAR_SEEDS:
         raise IngestionError(f"No calendar rule for source {source!r}")
     for entry in entries:
         if entry.calendar_date == day:

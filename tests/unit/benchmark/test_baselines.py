@@ -15,6 +15,7 @@ from lineageheal.benchmark.systems.plain_llm import PlainLLMSystem
 from lineageheal.benchmark.systems.rule_based import (
     RuleBasedSystem,
     nearest_source,
+    newest_headers,
     rank_columns,
 )
 from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
@@ -282,6 +283,23 @@ def write_header(raw: Path, day: str, header: str) -> None:
 
 
 OLD_HEADER = "Scheme Code;NAV Name;Net Asset Value;Date"
+
+
+def test_fbil_headers_come_from_the_staged_csv_not_the_raw_html(tmp_path: Path) -> None:
+    """The raw file's first line is a style tag, so a rename could never be seen in it."""
+    for day, usd in (("2026-11-19", "USD (INR / 1 USD)"), ("2026-11-20", "USD per INR")):
+        part = f"source=fbil/dataset=reference_rates/trade_date={day}"
+        (tmp_path / "raw" / part).mkdir(parents=True)
+        (tmp_path / "raw" / part / "abc__rates.xls").write_text("<style> td {} </style> <table>")
+        (tmp_path / "staged" / part).mkdir(parents=True)
+        (tmp_path / "staged" / part / "abc__rates.csv").write_text(
+            f"Date,{usd}\r\n20/11/2026,1\r\n"
+        )
+
+    assert newest_headers(tmp_path, "fbil", "reference_rates") == (
+        ["Date", "USD (INR / 1 USD)"],
+        ["Date", "USD per INR"],
+    )
 
 
 def test_rule_based_templates_a_patch_for_a_renamed_column(tmp_path: Path) -> None:
