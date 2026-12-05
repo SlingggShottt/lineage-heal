@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ByClassTable } from "@/features/benchmark/ByClassTable";
+import { ClassChart } from "@/features/benchmark/ClassChart";
 import { GoalsCard } from "@/features/benchmark/GoalsCard";
 import { HeldoutTable } from "@/features/benchmark/HeldoutTable";
 import { OverallTable } from "@/features/benchmark/OverallTable";
@@ -101,7 +102,10 @@ export function BenchmarkPage() {
             <OverallTable systems={report.data.systems} />
           </Section>
           <Section title="By fault class">
-            <ByClassTable systems={report.data.systems} />
+            <ClassChart systems={report.data.systems} />
+            <div className="mt-4">
+              <ByClassTable systems={report.data.systems} />
+            </div>
           </Section>
           <Section title="Goals">
             <GoalsCard goals={report.data.goals} />

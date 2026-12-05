@@ -1,8 +1,9 @@
+import { BenchmarkCard } from "@/features/overview/BenchmarkCard";
 import { FeedsCard } from "@/features/overview/FeedsCard";
 import { OpenIncidentsCard } from "@/features/overview/OpenIncidentsCard";
 import { RunCard } from "@/features/overview/RunCard";
 
-/** Where the pipeline stands: feed freshness, the latest run and what is open. */
+/** Where the pipeline stands: feed freshness, the latest run, what is open and the benchmark. */
 export function OverviewPage() {
   return (
     <>
@@ -11,6 +12,7 @@ export function OverviewPage() {
         <FeedsCard />
         <RunCard />
         <OpenIncidentsCard />
+        <BenchmarkCard />
       </div>
     </>
   );

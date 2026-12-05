@@ -7,8 +7,39 @@ import { fakeApi, renderApp } from "@/test/render";
 
 type Incident = components["schemas"]["IncidentSummary"];
 type Health = components["schemas"]["FeedsHealth"];
+type Summary = components["schemas"]["BenchmarkRunSummary"];
+type Rate = components["schemas"]["Rate"];
 
 const ANONYMOUS = { body: { signed_in: false, is_approver: false } };
+
+function runs(items: Summary[]) {
+  return { body: { items, total: items.length, limit: 100, offset: 0 } };
+}
+
+const NO_RUNS = runs([]);
+
+function rate(hits: number, total: number, low: number, high: number): Rate {
+  return { hits, total, value: hits / total, low, high };
+}
+
+const NOTHING: Rate = { hits: 0, total: 0, value: null, low: null, high: null };
+
+// Invented numbers, shaped like a published run's summary.
+const LATEST: Summary = {
+  run_id: "r2",
+  generated_at: "2026-12-04T10:00:00+00:00",
+  test_cases: 75,
+  systems: [
+    {
+      name: "lineageheal",
+      top1: rate(54, 75, 0.61, 0.81),
+      patch_pass: rate(8, 10, 0.49, 0.94),
+      median_seconds: 95,
+    },
+    { name: "rule-based", top1: rate(18, 75, 0.16, 0.35), patch_pass: NOTHING, median_seconds: 1 },
+    { name: "plain-llm", top1: rate(30, 75, 0.3, 0.51), patch_pass: NOTHING, median_seconds: 12 },
+  ],
+};
 
 function incident(overrides: Partial<Incident> = {}): Incident {
   return {
@@ -103,6 +134,7 @@ describe("the overview", () => {
   it("shows every feed with its status in words, newest day and lag", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({}),
     });
@@ -126,6 +158,7 @@ describe("the overview", () => {
   it("shows the latest run, its counts and when it ran", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({}),
     });
@@ -142,6 +175,7 @@ describe("the overview", () => {
   it("says so when no run has been recorded", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: { ...HEALTH, latest_run: null } },
       "/incidents": incidentsByStatus({}),
     });
@@ -154,6 +188,7 @@ describe("the overview", () => {
   it("counts open incidents across statuses and lists the newest five, each linked", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({
         fix_proposed: [incident({ id: 1, opened_at: "2026-11-23T08:00:00Z" })],
@@ -185,6 +220,7 @@ describe("the overview", () => {
   it("asks only for the statuses that are still open", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({}),
     });
@@ -212,6 +248,7 @@ describe("the overview", () => {
   it("says there are no open incidents when there are none", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({}),
     });
@@ -225,6 +262,7 @@ describe("the overview", () => {
     let failing = true;
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": () =>
         failing
           ? {
@@ -254,9 +292,66 @@ describe("the overview", () => {
     expect(await screen.findByRole("table", { name: "Feed freshness" })).toBeInTheDocument();
   });
 
+  it("shows the latest benchmark run's headline beside the best baseline", async () => {
+    const older: Summary = { ...LATEST, run_id: "r1", systems: [] };
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": runs([LATEST, older]),
+      "/feeds/health": { body: HEALTH },
+      "/incidents": incidentsByStatus({}),
+    });
+
+    renderApp("/", api.fetch);
+
+    const title = await screen.findByText("Benchmark", { selector: "h2" });
+    const card = title.closest("div")?.parentElement as HTMLElement;
+    expect(await within(card).findByText("LineageHeal 72% (61–81%)")).toHaveAttribute(
+      "title",
+      "54 of 75",
+    );
+    expect(card).toHaveTextContent("Plain-LLM baseline 40% (30–51%)");
+    expect(card).not.toHaveTextContent("Rule-based");
+    expect(card).toHaveTextContent("80% (49–94%)");
+    expect(card).toHaveTextContent("95 s");
+    expect(card).toHaveTextContent("on 75 test faults");
+    expect(within(card).getByRole("link", { name: "Full results" })).toHaveAttribute(
+      "href",
+      "/benchmark/r2",
+    );
+  });
+
+  it("says so when no benchmark run is published", async () => {
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
+      "/feeds/health": { body: HEALTH },
+      "/incidents": incidentsByStatus({}),
+    });
+
+    renderApp("/", api.fetch);
+
+    expect(await screen.findByText("No benchmark run published yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Full results" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the other cards when the benchmark request fails", async () => {
+    const api = fakeApi({
+      "/me": ANONYMOUS,
+      "/benchmark/runs": { status: 503, body: { title: "Down", status: 503 } },
+      "/feeds/health": { body: HEALTH },
+      "/incidents": incidentsByStatus({}),
+    });
+
+    renderApp("/", api.fetch);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The benchmark could not be loaded");
+    expect(await screen.findByRole("table", { name: "Feed freshness" })).toBeInTheDocument();
+  });
+
   it("links to the full incident list", async () => {
     const api = fakeApi({
       "/me": ANONYMOUS,
+      "/benchmark/runs": NO_RUNS,
       "/feeds/health": { body: HEALTH },
       "/incidents": incidentsByStatus({}),
     });
