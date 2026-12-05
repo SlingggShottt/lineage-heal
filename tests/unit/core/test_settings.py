@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from lineageheal.core.errors import ConfigurationError
-from lineageheal.core.settings import Settings, get_settings
+from lineageheal.core.settings import REPO_ROOT, Settings, get_settings
 
 
 def make_settings() -> Settings:
@@ -17,8 +17,56 @@ def test_defaults_are_safe_for_local_development() -> None:
     assert settings.log_level == "INFO"
     assert settings.log_format == "console"
     assert settings.raw_zone_backend == "local"
-    assert settings.raw_zone_dir == Path(".data/raw")
-    assert settings.warehouse_path == Path(".data/dev.duckdb")
+    assert settings.raw_zone_dir == REPO_ROOT / ".data/raw"
+    assert settings.dbt_data_dir == REPO_ROOT / ".data"
+    assert settings.warehouse_path == REPO_ROOT / ".data/dev.duckdb"
+
+
+def test_relative_paths_mean_the_same_folders_wherever_a_command_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`make dagster` starts in dagster_home/; the CLI starts at the root (D-105)."""
+    monkeypatch.setenv("RAW_ZONE_DIR", ".data/demo")
+    monkeypatch.setenv("BENCH_SOURCE_RAW_ZONE", ".data/raw")
+    monkeypatch.chdir(tmp_path)
+
+    settings = make_settings()
+
+    assert settings.raw_zone_dir == REPO_ROOT / ".data/demo"
+    assert settings.bench_source_raw_zone == REPO_ROOT / ".data/raw"
+    assert settings.runbooks_dir == REPO_ROOT / "docs/runbooks"
+
+
+def test_an_absolute_path_is_kept_as_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAW_ZONE_DIR", str(tmp_path / "raw"))
+
+    assert make_settings().raw_zone_dir == tmp_path / "raw"
+
+
+def test_the_warehouse_follows_dbt_data_dir_unless_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A demo that exports only DBT_DATA_DIR must not leave the agents reading the real file."""
+    monkeypatch.setenv("DBT_DATA_DIR", ".data/demo")
+
+    assert make_settings().warehouse_path == REPO_ROOT / ".data/demo/dev.duckdb"
+
+    monkeypatch.setenv("WAREHOUSE_PATH", "/elsewhere/w.duckdb")
+
+    assert make_settings().warehouse_path == Path("/elsewhere/w.duckdb")
+
+
+def test_a_variable_exported_in_the_shell_wins_over_the_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rule the command line always had, and now Dagster's too (D-105)."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("LOG_LEVEL=ERROR\nRAW_ZONE_DIR=.data/raw\n")
+    monkeypatch.setenv("RAW_ZONE_DIR", ".data/demo")
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.log_level == "ERROR"  # from the file
+    assert settings.raw_zone_dir == REPO_ROOT / ".data/demo"  # the export wins
 
 
 def test_requests_to_sources_are_spaced_three_seconds_apart_by_default() -> None:

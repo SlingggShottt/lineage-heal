@@ -15,7 +15,6 @@ from lineageheal.benchmark.faults import blank_nav
 from lineageheal.core.settings import get_settings
 from lineageheal.core.signals import SignalKind
 from lineageheal.ingestion.object_stores import LocalObjectStore
-from lineageheal.orchestration import dbt_assets
 from lineageheal.orchestration.dbt_assets import dbt_resource, lineageheal_dbt_assets
 from lineageheal.orchestration.run_artifacts import load_run_summary, run_prefix
 
@@ -46,11 +45,12 @@ def _dev_target_in_a_temporary_folder_with_a_relative_raw_zone(
 ) -> None:
     """Run the project's own resource (the dev target) the way `make dagster` does.
 
-    The database goes to a temporary folder instead of .data, and the raw zone is given as a
-    path relative to the repository root, which is what a default .env contains. dbt starts in
-    dbt/, so it only finds the files if the asset passes it absolute paths.
+    The database goes to a temporary folder instead of .data, as a demo's exported DBT_DATA_DIR
+    does (LH-112), and both paths are given relative to the repository root, which is what a
+    default .env contains. dbt starts in dbt/, so it only finds the files if the asset passes it
+    absolute paths.
     """
-    monkeypatch.setattr(dbt_assets, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setenv("DBT_DATA_DIR", os.path.relpath(tmp_path / "data", REPO_ROOT))
     monkeypatch.setenv("RAW_ZONE_DIR", os.path.relpath(workspace.raw_dir, REPO_ROOT))
     get_settings.cache_clear()
 
@@ -96,7 +96,7 @@ def test_a_healthy_run_builds_every_model_and_every_check_passes(
     assert not (REPO_ROOT / "dbt" / ".data").exists()
     # The paths were given to dbt alone: this process's environment is as it was.
     assert os.environ["RAW_ZONE_DIR"] == os.path.relpath(workspace.raw_dir, REPO_ROOT)
-    assert "DBT_DATA_DIR" not in os.environ
+    assert os.environ["DBT_DATA_DIR"] == os.path.relpath(tmp_path / "data", REPO_ROOT)
     # The run's artifacts were kept, and it raised no signals.
     store = LocalObjectStore(workspace.raw_dir)
     prefix = run_prefix(result.run_id)
@@ -164,7 +164,8 @@ def test_a_run_where_dbt_cannot_start_still_records_why(
     store_fixtures(workspace)
     broken = tmp_path / "broken"
     (broken / "dev.duckdb").mkdir(parents=True)  # a folder where the database file should be
-    monkeypatch.setattr(dbt_assets, "DATA_DIR", broken)
+    monkeypatch.setenv("DBT_DATA_DIR", str(broken))
+    get_settings.cache_clear()
 
     result = materialize(instance, raise_on_error=False)
 

@@ -138,7 +138,7 @@ Versions, alternatives considered and free-tier limits are documented in [`docs/
 ```bash
 git clone https://github.com/SlingggShottt/lineage-heal.git
 cd lineage-heal
-cp .env.example .env      # add your credentials
+cp .env.example .env      # add your credentials; a variable exported in the shell wins over .env
 make setup                # Python and frontend dependencies, pre-commit hooks
 make up                   # Postgres with pgvector (more services as they are built)
 ```

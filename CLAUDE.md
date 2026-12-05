@@ -106,7 +106,7 @@ lineage-heal/
 # Setup
 uv sync --all-extras                 # Python dependencies
 pnpm --dir web install               # Frontend dependencies
-cp .env.example .env                 # Fill in values. Never commit .env.
+cp .env.example .env                 # Fill in values. Never commit .env. A variable exported in the shell wins over it.
 
 # Local stack
 make up                              # Postgres with pgvector; the API and dashboard are added by later tasks

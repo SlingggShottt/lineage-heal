@@ -32,9 +32,6 @@ from lineageheal.orchestration.run_artifacts import record_dbt_run, run_prefix
 # The repository root holds src/ and dbt/ side by side, in a checkout and in the container.
 DBT_DIR = Path(__file__).resolve().parents[3] / "dbt"
 
-# Where the dev and bench DuckDB files live (DBT_DATA_DIR in dbt/profiles.yml).
-DATA_DIR = DBT_DIR.parent / ".data"
-
 # TODO(LH-033): the scheduled pipeline builds against MotherDuck (prod); dev is the local default.
 DBT_TARGET = "dev"
 
@@ -72,17 +69,18 @@ class LineageHealDbtTranslator(DagsterDbtTranslator):
 def dbt_environment() -> dict[str, str]:
     """The paths dbt reads, made absolute for a dbt that starts in a different directory.
 
-    dagster-dbt always starts dbt inside the dbt/ folder, while the settings and the profile
-    write their defaults (`.data/raw`, `.data/dev.duckdb`) relative to the repository root, where
-    the loaders and the command line run. Left alone, dbt would look for the raw files, and
-    create its database, under dbt/.data. The raw zone is resolved the way the loaders resolve
-    it (from the settings), so both sides always mean the same folder. The database folder is
-    created if missing, because DuckDB will not create the folder it writes into.
+    dagster-dbt always starts dbt inside the dbt/ folder, while the profile writes its defaults
+    (`.data/raw`, `.data/dev.duckdb`) relative to where dbt runs. Left alone, dbt would look for
+    the raw files, and create its database, under dbt/.data. Both paths come from the settings,
+    which anchor them at the repository root, so dbt, the loaders and the agents always mean the
+    same folders, including a demo's own (LH-112). The database folder is created if missing,
+    because DuckDB will not create the folder it writes into.
     """
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    settings = get_settings()
+    settings.dbt_data_dir.mkdir(parents=True, exist_ok=True)
     return {
-        "RAW_ZONE_DIR": str(get_settings().raw_zone_dir.resolve()),
-        "DBT_DATA_DIR": str(DATA_DIR),
+        "RAW_ZONE_DIR": str(settings.raw_zone_dir.resolve()),
+        "DBT_DATA_DIR": str(settings.dbt_data_dir.resolve()),
     }
 
 
