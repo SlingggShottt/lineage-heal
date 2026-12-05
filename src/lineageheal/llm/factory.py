@@ -12,7 +12,7 @@ from lineageheal.core.settings import Settings
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.gemini import GeminiProvider
 from lineageheal.llm.groq import GroqProvider
-from lineageheal.llm.limiter import TokenBucket
+from lineageheal.llm.limiter import TokenBucket, TokenWindow
 
 PROVIDERS = ("gemini", "groq")
 
@@ -55,6 +55,7 @@ def build_endpoints(settings: Settings) -> list[Endpoint]:
                         timeout_seconds=timeout,
                     ),
                     TokenBucket(settings.gemini_requests_per_minute),
+                    _window(settings.gemini_tokens_per_minute),
                 )
             )
         if name == "groq" and settings.groq_api_key is not None:
@@ -64,6 +65,7 @@ def build_endpoints(settings: Settings) -> list[Endpoint]:
                         settings.groq_api_key, model=settings.groq_model, timeout_seconds=timeout
                     ),
                     TokenBucket(settings.groq_requests_per_minute),
+                    _window(settings.groq_tokens_per_minute),
                 )
             )
     if not endpoints:
@@ -71,6 +73,11 @@ def build_endpoints(settings: Settings) -> list[Endpoint]:
             "No LLM provider is configured; set GEMINI_API_KEY and/or GROQ_API_KEY in .env"
         )
     return endpoints
+
+
+def _window(tokens_per_minute: int) -> TokenWindow | None:
+    """A token window for a provider with a per-minute token limit; 0 means none."""
+    return TokenWindow(tokens_per_minute) if tokens_per_minute > 0 else None
 
 
 def build_client(settings: Settings) -> LLMClient:

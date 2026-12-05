@@ -2,7 +2,7 @@
 
 import pytest
 
-from lineageheal.llm.limiter import TokenBucket
+from lineageheal.llm.limiter import TokenBucket, TokenWindow
 
 
 class Clock:
@@ -66,3 +66,41 @@ def test_capacity_allows_a_burst_but_never_more() -> None:
 def test_a_nonsense_rate_or_capacity_is_refused(rpm: float, capacity: int) -> None:
     with pytest.raises(ValueError, match="positive"):
         TokenBucket(rpm, capacity=capacity)
+
+
+# --- Tokens per minute (LH-129) -----------------------------------------------------------------
+
+
+def test_tokens_within_the_limit_need_no_wait() -> None:
+    clock = Clock()
+    window = TokenWindow(8000, clock=clock)
+    window.record(5000)
+
+    assert window.wait_for(3000) == 0
+
+
+def test_tokens_over_the_limit_wait_until_enough_old_calls_leave_the_minute() -> None:
+    clock = Clock()
+    window = TokenWindow(8000, clock=clock)
+    window.record(3000)  # at 100
+    clock.now += 20
+    window.record(4000)  # at 120
+
+    # 7,000 spent, 2,000 more is 1,000 over: the call at 100 must leave, at 160.
+    assert window.wait_for(2000) == 40
+    # 5,000 more needs both calls gone: the later one leaves at 180.
+    assert window.wait_for(5000) == 60
+
+
+def test_calls_older_than_a_minute_no_longer_count() -> None:
+    clock = Clock()
+    window = TokenWindow(8000, clock=clock)
+    window.record(8000)
+    clock.now += 60
+
+    assert window.wait_for(8000) == 0
+
+
+def test_a_window_needs_a_positive_limit() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        TokenWindow(0)

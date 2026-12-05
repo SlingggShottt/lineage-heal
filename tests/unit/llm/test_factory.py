@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from lineageheal.core.errors import ConfigurationError
 from lineageheal.core.settings import Settings
 from lineageheal.llm.factory import build_client, build_endpoints
+from lineageheal.llm.tokens import OUTPUT_RESERVE_TOKENS
 
 
 def settings(**keys: SecretStr) -> Settings:
@@ -86,3 +87,32 @@ def test_the_client_gets_the_deadline_and_cooldown_from_settings() -> None:
 
     assert llm._deadline == 45.0
     assert llm._cooldown == 20.0
+
+
+def test_groq_is_paced_by_its_free_tier_tokens_and_gemini_is_not_by_default() -> None:
+    endpoints = build_endpoints(
+        settings(gemini_api_key=SecretStr("g"), groq_api_key=SecretStr("q"))
+    )
+
+    tokens = {e.provider.name: e.tokens for e in endpoints}
+    assert tokens["gemini"] is None
+    assert tokens["groq"] is not None
+    assert tokens["groq"].limit == 8000
+
+
+def test_a_token_limit_of_zero_turns_pacing_off() -> None:
+    values = {"groq_api_key": SecretStr("q"), "gemini_api_key": None}
+    endpoints = build_endpoints(
+        Settings(_env_file=None, groq_tokens_per_minute=0, **values)  # type: ignore[arg-type]
+    )
+
+    assert endpoints[0].tokens is None
+
+
+def test_a_fixer_prompt_at_its_budget_fits_in_a_minute_of_groq_with_room_for_the_reply() -> None:
+    """The Fixer's budget (LH-126) and the client's pacing (LH-129) must agree by default."""
+    defaults = settings()
+
+    needed = defaults.fixer_max_prompt_tokens + OUTPUT_RESERVE_TOKENS
+
+    assert needed <= defaults.groq_tokens_per_minute

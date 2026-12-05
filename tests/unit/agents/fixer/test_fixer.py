@@ -10,7 +10,7 @@ import pytest
 from detector_graphs import market_graph
 
 from lineageheal.agents.fixer import Fixer, FixerStatus, PatchLimits
-from lineageheal.agents.fixer.fixer import CHARACTERS_PER_TOKEN, SCHEMA_OVERHEAD_CHARACTERS
+from lineageheal.agents.fixer.fixer import prompt_tokens
 from lineageheal.lineage.service import LineageService
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.fake import FakeProvider
@@ -246,7 +246,7 @@ PADDING = "-- a comment that only makes the file longer\n"
 
 def tokens(prompt: str) -> int:
     """The Fixer's own estimate of what a prompt costs."""
-    return int((len(prompt) + SCHEMA_OVERHEAD_CHARACTERS) / CHARACTERS_PER_TOKEN) + 1
+    return prompt_tokens(prompt)
 
 
 def unbudgeted_prompt(project: Path, feedback: str | None = None) -> str:
