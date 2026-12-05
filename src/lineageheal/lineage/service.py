@@ -93,22 +93,46 @@ class LineageService:
         self._require(node)
         return str(self._kinds[node])
 
-    def columns_read_from(self, table: str) -> tuple[str, ...]:
-        """The columns inside a raw file that at least one model reads, sorted.
+    def requirements_from(self, table: str) -> tuple[tuple[str, ...], ...]:
+        """What the models need from a raw file: groups of column names, any one of which will do.
 
-        `table` is the file's name in the graph, such as `raw.amfi.navall`. The node for the
-        whole file and the values that come from its path are left out. An empty answer means the
-        graph knows of none, as for a file it does not have or one whose model could not be traced.
+        `table` is the file's name in the graph, such as `raw.amfi.navall`. A column read on its
+        own is a group of one. Columns a model reads as alternatives, as `coalesce` over a renamed
+        column's old and new names, form one group (LH-128); a group that another file could also
+        satisfy asks nothing of this one. A column read only to choose rows (a filter) is needed
+        on its own, but a column that also gives a value is judged by that value alone, because
+        filters list many columns at once and a value is what breaks when a column goes. The node
+        for the whole file and the values that come from its path are left out. An empty answer
+        means the graph knows of no column read, as for a file whose model could not be traced.
         """
         prefix = f"{table}."
-        read = (
-            node.removeprefix(prefix)
-            for node in self._flow
-            if node.startswith(prefix)
-            and self._kinds[node] == NodeKind.RAW.value
-            and self._flow.out_degree(node) > 0
+        skip = (ROW_SET, *PATH_COLUMNS)
+        requirements: set[tuple[str, ...]] = set()
+        for node in self._flow:
+            column = node.removeprefix(prefix)
+            if not node.startswith(prefix) or self._kinds[node] != NodeKind.RAW.value:
+                continue
+            if column in skip:
+                continue
+            edges: list[LineageEdge] = [
+                data["edge"] for _, _, data in self._flow.out_edges(node, data=True)
+            ]
+            values = [edge for edge in edges if edge.kind is not EdgeKind.FILTER]
+            if edges and not values:
+                requirements.add((column,))
+            for edge in values:
+                group = self._alternatives_of(edge) if edge.alternatives else (node,)
+                if all(member.startswith(prefix) for member in group):
+                    requirements.add(tuple(sorted(m.removeprefix(prefix) for m in group)))
+        return tuple(sorted(requirements))
+
+    def _alternatives_of(self, edge: LineageEdge) -> tuple[str, ...]:
+        """Every source feeding the edge's target under the same alternatives label."""
+        return tuple(
+            source
+            for source, _, data in self._flow.in_edges(edge.target, data=True)
+            if data["edge"].alternatives == edge.alternatives
         )
-        return tuple(sorted(name for name in read if name not in (ROW_SET, *PATH_COLUMNS)))
 
     def upstream(
         self, node: str, depth: int | None = None, *, include_filters: bool = True

@@ -429,6 +429,9 @@ class LineageEdge(Base):
     target: Mapped[str] = mapped_column(String(512), primary_key=True)
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)
     inferred: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Edges into one target with the same label are interchangeable inputs (LH-128); null when
+    # the source is needed on its own.
+    alternatives: Mapped[str | None] = mapped_column(Text)
 
 
 class KnowledgeDocument(Base):

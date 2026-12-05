@@ -125,6 +125,44 @@ def test_nothing_is_missing_when_the_database_would_find_every_column(
     assert result.payload["missing_columns"] == []
 
 
+def reading_either_name() -> LineageService:
+    """A bronze model that reads the NAV under its old and new names, as a fix does (LH-128)."""
+    file, label = "raw.amfi.navall", "raw.amfi.navall.NAV | raw.amfi.navall.Net Asset Value"
+    nodes = [LineageNode(file, name, NodeKind.RAW) for name in ("Scheme Code", "NAV")]
+    nodes += [LineageNode(file, "Net Asset Value", NodeKind.RAW)]
+    nodes += [LineageNode("brz_amfi__navall", name, NodeKind.MODEL) for name in ("c", "nav")]
+    edges = [
+        LineageEdge(f"{file}.Scheme Code", "brz_amfi__navall.c", EdgeKind.TRANSFORM),
+        LineageEdge(f"{file}.NAV", "brz_amfi__navall.nav", EdgeKind.TRANSFORM, False, label),
+        LineageEdge(
+            f"{file}.Net Asset Value", "brz_amfi__navall.nav", EdgeKind.TRANSFORM, False, label
+        ),
+    ]
+    return LineageService(LineageGraph("v1", tuple(nodes), tuple(edges)))
+
+
+@pytest.mark.parametrize(
+    ("header", "missing"),
+    [
+        (b"Scheme Code;Net Asset Value\n", []),
+        (b"Scheme Code;NAV\n", []),
+        (b"Scheme Code;Price\n", ["NAV or Net Asset Value"]),
+    ],
+    ids=["old name", "new name", "neither"],
+)
+def test_a_column_read_under_two_names_is_missing_only_when_both_are(
+    context: ToolContext, zone: RawZone, header: bytes, missing: list[str]
+) -> None:
+    later = date(2026, 10, 19)
+    zone.put_if_absent(
+        source="amfi", dataset="navall", trade_date=later, filename="a.txt", content=header
+    )
+
+    result = schema_of(context, zone, reading_either_name(), later)
+
+    assert result.payload["missing_columns"] == missing
+
+
 def test_not_knowing_what_is_read_is_not_reported_as_nothing_missing(
     context: ToolContext, zone: RawZone
 ) -> None:

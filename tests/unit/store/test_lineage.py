@@ -56,6 +56,26 @@ def test_a_saved_graph_loads_back_equal(repository: LineageRepository) -> None:
     assert repository.load_current() == original
 
 
+def test_an_alternatives_label_is_kept(repository: LineageRepository) -> None:
+    label = f"{RAW_NAV.id} | {RAW_ROWS.id}"
+    original = LineageGraph(
+        "bbbb",
+        tuple(sorted([RAW_NAV, RAW_ROWS, BRONZE_NAV])),
+        tuple(
+            sorted(
+                [
+                    LineageEdge(RAW_NAV.id, BRONZE_NAV.id, EdgeKind.TRANSFORM, False, label),
+                    LineageEdge(RAW_ROWS.id, BRONZE_NAV.id, EdgeKind.TRANSFORM, False, label),
+                ]
+            )
+        ),
+    )
+
+    repository.save(original, activated_at=START)
+
+    assert repository.load("bbbb") == original
+
+
 def test_saving_the_same_version_again_changes_nothing(
     repository: LineageRepository, engine: Engine
 ) -> None:

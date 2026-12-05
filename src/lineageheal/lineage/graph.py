@@ -56,12 +56,17 @@ class LineageEdge:
 
     `inferred` is true when the edge is a guess at table level because the model's SQL could not
     be traced (FR-LIN-05): it then joins row-set nodes, and a reader should not trust the columns.
+
+    `alternatives` names a group of upstream nodes of which any one is enough for the target, as
+    when a model reads a renamed column under both names with `coalesce` (LH-128). Edges into the
+    same target with the same label are one group; None means this source is needed on its own.
     """
 
     source: str
     target: str
     kind: EdgeKind
     inferred: bool = False
+    alternatives: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
