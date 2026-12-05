@@ -11,6 +11,7 @@ const KIND_LABELS: Record<string, string> = {
   model_error: "Model error",
   run_error: "Run error",
   ingestion_error: "Download failed",
+  version_conflict: "Version conflict",
 };
 
 /** The failures the Detector grouped into this incident. */

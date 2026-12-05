@@ -9,6 +9,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from lineageheal.agents.detector.collect import SignalCollector, ingestion_signals
+from lineageheal.agents.tools.data_access import DataAccessError
 from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
 from lineageheal.store.ingestion_log import IngestionAttempt, IngestionLogRepository
 from lineageheal.store.models import PipelineRun
@@ -203,3 +204,79 @@ def test_the_artifacts_prefix_is_saved_with_the_run(
         run = session.get(PipelineRun, "run-1")
         assert run is not None
         assert run.artifacts_prefix == "runs/run-1/"
+
+
+# --- checking republished versions ------------------------------------------------------------
+
+OLD_SHA = "a" * 64
+NEW_SHA = "b" * 64
+
+
+class FakeVersions:
+    """The warehouse's republished versions, or a failure to read them."""
+
+    def __init__(self, rows: list[tuple[str, str, date, str, datetime]] | None) -> None:
+        self.rows = rows
+
+    def republished_versions(self) -> list[tuple[str, str, date, str, datetime]]:
+        if self.rows is None:
+            raise DataAccessError("The warehouse file does not exist; run dbt build first")
+        return self.rows
+
+
+def stored_version(sha: str, hours_before: float) -> IngestionAttempt:
+    when = RUN_AT - timedelta(hours=hours_before)
+    return IngestionAttempt(
+        source="nse",
+        dataset="corporate_actions",
+        trade_date=DAY,
+        outcome="stored",
+        started_at=when,
+        finished_at=when,
+        object_key=f"raw/{sha[:16]}",
+        size_bytes=10,
+        sha256=sha,
+    )
+
+
+def restored_zone() -> FakeVersions:
+    """Both files rewritten by a restore, the original last, so silver keeps the original."""
+    return FakeVersions(
+        [
+            ("nse", "corporate_actions", DAY, OLD_SHA[:16], RUN_AT - timedelta(minutes=1)),
+            ("nse", "corporate_actions", DAY, NEW_SHA[:16], RUN_AT - timedelta(minutes=2)),
+        ]
+    )
+
+
+def test_a_republished_day_silver_chose_against_the_log_becomes_a_signal(
+    runs: RunRepository, log: IngestionLogRepository
+) -> None:
+    log.record(stored_version(OLD_SHA, 20))
+    log.record(stored_version(NEW_SHA, 10))
+    collector = SignalCollector(runs, log, versions=restored_zone())
+
+    signals = collector.collect(summary(dbt_signal()))
+
+    assert [s.kind for s in signals] == [SignalKind.TEST_FAILED, SignalKind.VERSION_CONFLICT]
+    assert collector.collect(summary(dbt_signal())) == signals
+
+
+def test_an_unreadable_warehouse_skips_the_version_check_and_nothing_else(
+    runs: RunRepository, log: IngestionLogRepository
+) -> None:
+    log.record(attempt())
+    collector = SignalCollector(runs, log, versions=FakeVersions(None))
+
+    signals = collector.collect(summary(dbt_signal()))
+
+    assert [s.kind for s in signals] == [SignalKind.TEST_FAILED, SignalKind.INGESTION_ERROR]
+
+
+def test_without_a_warehouse_the_version_check_is_left_out(
+    collector: SignalCollector, log: IngestionLogRepository
+) -> None:
+    log.record(stored_version(OLD_SHA, 20))
+    log.record(stored_version(NEW_SHA, 10))
+
+    assert [s.kind for s in collector.collect(summary())] == []

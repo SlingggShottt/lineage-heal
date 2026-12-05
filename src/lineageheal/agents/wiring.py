@@ -56,7 +56,12 @@ class Detection:
 
 
 def detect_run(
-    engine: Engine, store: ObjectStore, run_id: str, client: LLMClient | None
+    engine: Engine,
+    store: ObjectStore,
+    run_id: str,
+    client: LLMClient | None,
+    *,
+    warehouse: Warehouse | None = None,
 ) -> Detection:
     """Record a run's signals and open or update an incident for each shared cause.
 
@@ -65,6 +70,8 @@ def detect_run(
         store: The object store holding the run's artifacts.
         run_id: The pipeline run.
         client: Refines each new incident's fault class; rules alone decide when None.
+        warehouse: The warehouse the run built; with it, silver's choice of each republished
+            file is checked against the ingestion log (D-102).
 
     Raises:
         LineageHealError: The run's artifacts are missing or the database cannot be used.
@@ -72,9 +79,9 @@ def detect_run(
     summary = load_run_summary(store, run_id)
     manifest = load_manifest(store, run_id)
     graph = build_lineage(manifest)
-    signals = SignalCollector(RunRepository(engine), IngestionLogRepository(engine)).collect(
-        summary, artifacts_prefix=run_prefix(run_id)
-    )
+    signals = SignalCollector(
+        RunRepository(engine), IngestionLogRepository(engine), versions=warehouse
+    ).collect(summary, artifacts_prefix=run_prefix(run_id))
     LineageRepository(engine).save(graph)
     detected = Detector(IncidentRepository(engine), Classifier(client)).detect(
         run_id, signals, graph, at=summary.generated_at

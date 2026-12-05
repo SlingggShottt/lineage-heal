@@ -57,6 +57,16 @@ def test_a_failed_download_is_late_data() -> None:
     assert rule_class((download,))[0] == "late_data"
 
 
+def test_a_version_conflict_is_late_data_but_less_certain_than_a_failed_download() -> None:
+    conflict = failing(
+        None, None, kind=SignalKind.VERSION_CONFLICT, check="version_order", name="x/y/z"
+    )
+    download = failing(None, None, kind=SignalKind.INGESTION_ERROR, check="ingestion", name="x/y/z")
+
+    assert rule_class((conflict,))[0] == "late_data"
+    assert rule_class((conflict,))[1] < rule_class((download,))[1]
+
+
 def test_the_class_with_the_most_weight_wins_and_ties_are_stable() -> None:
     mixed = (
         failing("slv_amfi__nav", "nav_inr", check="not_null", name="a"),

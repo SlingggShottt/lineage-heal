@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from detector_graphs import failing, market_graph
 
 from lineageheal.agents.detector.grouping import group_signals, node_of
@@ -87,10 +88,13 @@ def test_a_column_missing_from_the_graph_falls_back_to_the_models_row_set() -> N
     assert node_of(failing("not_a_model", "x"), known) is None
 
 
-def test_a_failed_download_sits_on_the_raw_files_row_set() -> None:
+@pytest.mark.parametrize("kind", [SignalKind.INGESTION_ERROR, SignalKind.VERSION_CONFLICT])
+def test_a_failed_download_or_version_conflict_sits_on_the_raw_files_row_set(
+    kind: SignalKind,
+) -> None:
     known = {n.id for n in market_graph().nodes}
     download = Signal(
-        kind=SignalKind.INGESTION_ERROR,
+        kind=kind,
         severity=Severity.ERROR,
         run_id="run-1",
         detected_at=failing(None, None).detected_at,

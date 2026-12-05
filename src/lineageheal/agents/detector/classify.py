@@ -45,6 +45,9 @@ _BY_CHECK: dict[str, tuple[FaultClassName, float]] = {
 }
 _BY_KIND: dict[SignalKind, tuple[FaultClassName, float]] = {
     SignalKind.INGESTION_ERROR: ("late_data", 0.8),
+    # Silver serves a version the log says was superseded: the latest file has, in effect, not
+    # arrived. Less certain than a failed download, since the cause may be a restore, not a feed.
+    SignalKind.VERSION_CONFLICT: ("late_data", 0.6),
 }
 _UNKNOWN: tuple[FaultClassName, float] = ("unknown", 0.2)
 

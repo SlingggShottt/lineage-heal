@@ -49,9 +49,10 @@ def node_of(signal: Signal, known: set[str]) -> str | None:
     """Place a signal on a lineage node, or return None when the graph has no such place.
 
     A column-level signal sits on its column, and falls back to the model's row-set when the
-    column is not in the graph. A failed download sits on the raw file's row-set.
+    column is not in the graph. A failed download, or a day whose versions silver chose against
+    the ingestion log, sits on the raw file's row-set.
     """
-    if signal.kind is SignalKind.INGESTION_ERROR:
+    if signal.kind in (SignalKind.INGESTION_ERROR, SignalKind.VERSION_CONFLICT):
         source, dataset, _ = signal.name.split("/", 2)
         candidate = f"raw.{source}.{dataset}.{ROW_SET}"
         return candidate if candidate in known else None

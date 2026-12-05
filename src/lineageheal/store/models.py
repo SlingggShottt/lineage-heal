@@ -47,6 +47,7 @@ SIGNAL_KINDS = (
     "model_error",
     "run_error",
     "ingestion_error",
+    "version_conflict",
 )
 SIGNAL_SEVERITIES = ("error", "warn")
 RUN_STATUSES = ("succeeded", "failed")

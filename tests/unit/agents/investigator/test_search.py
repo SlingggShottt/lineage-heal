@@ -41,9 +41,12 @@ def test_the_dates_are_looked_up_once_and_without_a_column_when_the_check_has_no
     assert [a for name, a in calls if name == "get_data_dates"] == [{"model": "slv_amfi__nav"}]
 
 
-def test_a_failed_download_is_looked_up_in_the_ingestion_log() -> None:
+@pytest.mark.parametrize("kind", [SignalKind.INGESTION_ERROR, SignalKind.VERSION_CONFLICT])
+def test_a_failed_download_or_version_conflict_is_looked_up_in_the_ingestion_log(
+    kind: SignalKind,
+) -> None:
     download = Signal(
-        kind=SignalKind.INGESTION_ERROR,
+        kind=kind,
         severity=Severity.ERROR,
         run_id="r",
         detected_at=datetime(2026, 10, 16, tzinfo=UTC),
