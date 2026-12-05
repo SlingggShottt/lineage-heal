@@ -4,7 +4,10 @@ import { useNavigate, useParams } from "react-router";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ByClassTable } from "@/features/benchmark/ByClassTable";
+import { GoalsCard } from "@/features/benchmark/GoalsCard";
+import { HeldoutTable } from "@/features/benchmark/HeldoutTable";
 import { OverallTable } from "@/features/benchmark/OverallTable";
+import { RunDetails } from "@/features/benchmark/RunDetails";
 import { useBenchmarkRun, useBenchmarkRuns } from "@/features/benchmark/useBenchmark";
 import { LoadError } from "@/features/overview/LoadError";
 import { exactTime } from "@/lib/format";
@@ -19,9 +22,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /**
- * The benchmark results (FR-UI-07): LineageHeal against the baselines, overall and per fault
- * class. The newest run is shown unless the address names one, so a link to a run stays a link
- * to that run.
+ * The benchmark results (FR-UI-07): LineageHeal against the baselines, overall, per fault class,
+ * on the PRD goals and on the held-out replay. The newest run is shown unless the address names
+ * one, so a link to a run stays a link to that run.
  */
 export function BenchmarkPage() {
   const { runId } = useParams();
@@ -99,6 +102,15 @@ export function BenchmarkPage() {
           </Section>
           <Section title="By fault class">
             <ByClassTable systems={report.data.systems} />
+          </Section>
+          <Section title="Goals">
+            <GoalsCard goals={report.data.goals} />
+          </Section>
+          <Section title="Held-out replay: NSE's July 2024 format change">
+            <HeldoutTable systems={report.data.systems} />
+          </Section>
+          <Section title="About this run">
+            <RunDetails report={report.data} />
           </Section>
         </>
       )}
