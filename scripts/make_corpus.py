@@ -26,7 +26,13 @@ from typing import Any
 import yaml
 
 from lineageheal.benchmark.scenario import MIN_HISTORY
-from lineageheal.ingestion.calendar import DEFAULT_SEED, expectation, read_seed
+from lineageheal.ingestion.calendar import (
+    DEFAULT_SEED,
+    FBIL_SEED,
+    DayStatus,
+    expectation,
+    read_seed,
+)
 
 OUT = Path(__file__).resolve().parents[1] / "benchmark" / "cases"
 FIRST_DATE = date(2024, 1, 2)  # UDiFF bhavcopy is served from here (D-20)
@@ -36,25 +42,11 @@ RESERVED = (date(2024, 7, 1), date(2024, 7, 15))
 PER_CLASS = 7
 SEED_PER_CLASS = 2
 
-# Weekdays from FIRST_DATE to LAST_DATE for which the RBI Reference Rate Archive, where the loader
-# gets FBIL's rates (D-81), has no row: bank holidays. Observed in one download of its history on
-# 29 November 2026 (LH-087). A case on one of these days has no file to damage.
-# TODO(LH-108): read these from FBIL's calendar seed once it exists.
+# Weekdays on which FBIL published no rate (bank holidays), from its calendar seed (LH-108). A case
+# on one of these days has no file to damage. Generating from the seed keeps cases off any holiday
+# the seed learns later, and the 57 days it was started from are the ones this list used to hold.
 FBIL_NO_RATE_DAYS = frozenset(
-    map(
-        date.fromisoformat,
-        """
-        2024-01-22 2024-01-26 2024-02-19 2024-03-08 2024-03-25 2024-03-29 2024-04-01 2024-04-09
-        2024-04-11 2024-04-17 2024-05-01 2024-05-20 2024-05-23 2024-06-17 2024-07-17 2024-08-15
-        2024-09-18 2024-10-02 2024-11-01 2024-11-15 2024-11-20 2024-12-25
-        2025-02-19 2025-02-26 2025-03-14 2025-03-31 2025-04-01 2025-04-10 2025-04-14 2025-04-18
-        2025-05-01 2025-05-12 2025-08-15 2025-08-27 2025-09-08 2025-10-02 2025-10-21 2025-10-22
-        2025-11-05 2025-12-25
-        2026-01-15 2026-01-26 2026-02-19 2026-03-03 2026-03-19 2026-03-26 2026-03-31 2026-04-01
-        2026-04-03 2026-04-14 2026-05-01 2026-05-28 2026-06-26 2026-08-26 2026-09-14 2026-10-02
-        2026-10-20
-        """.split(),  # noqa: SIM905 - a block reads better than 57 quoted dates
-    )
+    entry.calendar_date for entry in read_seed(FBIL_SEED) if entry.status is DayStatus.CLOSED
 )
 # The stored FBIL history starts here, so only days from this one on can come before a case.
 FBIL_FIRST_STORED = date(2024, 1, 1)

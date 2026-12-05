@@ -408,11 +408,12 @@ models:
 
   - name: slv_meta__calendar
     description: >
-      For each judged feed (AMFI NAVs and the NSE bhavcopy) and each calendar date from the
-      feed's first stored file to the run's reference date: whether a file was expected and
-      whether one is stored. This is what separates a holiday from a missing file (FR-ING-07).
-      "Expected" comes from the NSE calendar seed and the weekday rule, never from the files, so
-      a missing file cannot make itself unexpected. The reference date is the `as_of_date`
+      For each judged feed (AMFI NAVs, the NSE bhavcopy and FBIL's reference rates) and each
+      calendar date from the feed's first stored file to the run's reference date: whether a file
+      was expected and whether one is stored. This is what separates a holiday from a missing file
+      (FR-ING-07). "Expected" comes from the feed's calendar seed (NSE's for the bhavcopy, FBIL's
+      bank holidays for the rates) and the weekday rule, never from the files, so a missing file
+      cannot make itself unexpected. The reference date is the `as_of_date`
       variable when the run supplies one, otherwise the newest date any feed has; the clock is
       never read. NSE corporate actions are not judged, because the loader stores nothing for a
       day with no actions, and the security master has no history to judge.
@@ -425,19 +426,19 @@ models:
             severity: warn
     columns:
       - name: source
-        description: Publisher, amfi or nse.
+        description: Publisher, amfi, nse or fbil.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: [amfi, nse]
+                values: [amfi, nse, fbil]
       - name: dataset
-        description: Dataset, navall or cm_bhavcopy.
+        description: Dataset, navall, cm_bhavcopy or reference_rates.
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: [navall, cm_bhavcopy]
+                values: [navall, cm_bhavcopy, reference_rates]
       - name: calendar_date
         description: The trade date a file would be stored under, an Asia/Kolkata calendar date.
         data_tests:

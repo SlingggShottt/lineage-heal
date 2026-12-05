@@ -1122,6 +1122,77 @@ def test_observe_nse_refuses_a_range_before_the_supported_window() -> None:
     assert result.exit_code == 2
 
 
+def fbil_no_rate() -> httpx.Response:
+    """The archive's answer for a bank holiday: the table with only its header row (D-82)."""
+    end = FBIL_SAMPLE.index(b"</tr>") + len(b"</tr>")
+    return httpx.Response(
+        200,
+        content=FBIL_SAMPLE[:end] + b"\r\n</table>",
+        headers={"content-disposition": 'attachment;filename="BankWise.xls"'},
+    )
+
+
+def store_fbil_files(tmp_path: Path, days: list[date]) -> None:
+    zone = RawZone(LocalObjectStore(tmp_path / "raw"))
+    for day in days:
+        zone.put_if_absent(
+            source="fbil",
+            dataset="reference_rates",
+            trade_date=day,
+            filename=f"reference_rates_{day.isoformat()}.xls",
+            content=day.isoformat().encode(),
+        )
+
+
+def observe_fbil(seed: Path) -> Result:
+    return runner.invoke(
+        app,
+        [
+            "calendar",
+            "observe-fbil",
+            "--start",
+            "2026-11-16",
+            "--end",
+            "2026-11-22",
+            "--seed",
+            str(seed),
+        ],
+    )
+
+
+@respx.mock
+def test_observe_fbil_records_a_weekday_the_archive_still_has_no_rate_for(tmp_path: Path) -> None:
+    # Monday 16 to Sunday 22 November 2026: only Wednesday has no stored rates.
+    store_fbil_files(tmp_path, [date(2026, 11, d) for d in (16, 17, 19, 20)])
+    respx.get(FBIL_URL).mock(return_value=fbil_form())
+    post = respx.post(FBIL_URL).mock(return_value=fbil_no_rate())
+    seed = tmp_path / "seed.csv"
+
+    result = observe_fbil(seed)
+
+    assert result.exit_code == 0
+    assert post.call_count == 1  # weekends and stored days are not asked about
+    (holiday,) = read_seed(seed)
+    assert (holiday.calendar_date, holiday.status.value) == (date(2026, 11, 18), "closed")
+    assert holiday.description == "No rate in the RBI archive"
+
+
+@respx.mock
+def test_observe_fbil_keeps_the_days_found_before_rbi_refused(tmp_path: Path) -> None:
+    store_fbil_files(tmp_path, [date(2026, 11, d) for d in (16, 18, 20)])
+    respx.get(FBIL_URL).mock(return_value=fbil_form())
+    post = respx.post(FBIL_URL).mock(side_effect=[fbil_no_rate(), httpx.Response(418)])
+    seed = tmp_path / "seed.csv"
+
+    result = observe_fbil(seed)
+
+    assert result.exit_code == 1
+    assert post.call_count == 2  # the 17th answered, the 19th refused, nothing after
+    assert [e.calendar_date for e in read_seed(seed)] == [date(2026, 11, 17)]
+    assert "1 added" in result.output
+    assert result.stderr.startswith("error:")
+
+
 def fake_endpoints(*providers: FakeProvider) -> list[Endpoint]:
     return [Endpoint(p, TokenBucket(6000, capacity=10)) for p in providers]
 

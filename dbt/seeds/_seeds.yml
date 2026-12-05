@@ -47,3 +47,46 @@ seeds:
         description: The date the row was fetched or observed.
         data_tests:
           - not_null
+
+  - name: seed_calendar_fbil
+    description: >
+      The weekdays on which FBIL published no reference rate (bank holidays), so that a holiday can
+      be told from a missing file (FR-ING-07). Same shape as seed_calendar_nse: exceptions to the
+      plain rule that weekdays have a rate and weekends do not. FBIL has no holiday list to fetch,
+      so every row is `observed`: missing from one download of the RBI archive's whole range on
+      29 November 2026, or confirmed since by asking the archive again for that day. Written by
+      `lineageheal calendar observe-fbil`; it is not edited by hand.
+    config:
+      column_types:
+        calendar_date: date
+        recorded_on: date
+    columns:
+      - name: calendar_date
+        description: The weekday with no rate.
+        data_tests:
+          - not_null
+          - unique
+      - name: status
+        description: >
+          `closed` for a weekday with no rate. `special_session` is allowed for symmetry with the
+          NSE seed, for a rate published on a weekend, which has not happened.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [closed, special_session]
+      - name: description
+        description: What was observed.
+        data_tests:
+          - not_null
+      - name: source
+        description: Always `observed`; there is no official list to fetch.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [observed]
+      - name: recorded_on
+        description: The date the row was observed.
+        data_tests:
+          - not_null

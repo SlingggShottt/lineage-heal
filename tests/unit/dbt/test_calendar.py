@@ -1,7 +1,8 @@
 """FR-ING-07: the calendar separates a holiday from a missing file.
 
-Dates are real ones from the NSE calendar seed: Friday 2 October 2026 is a holiday and Sunday
-8 November 2026 is a Diwali trading session.
+Dates are real ones from the calendar seeds: Friday 2 October 2026 is a holiday and Sunday
+8 November 2026 is a Diwali trading session on NSE, and Tuesday 20 October 2026 is a bank holiday
+on which FBIL published no rate.
 """
 
 from __future__ import annotations
@@ -12,7 +13,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from conftest import BuildResult, Workspace
 
-CHAIN = ("brz_meta__raw_file_versions", "seed_calendar_nse", "slv_meta__calendar")
+CHAIN = (
+    "brz_meta__raw_file_versions",
+    "seed_calendar_nse",
+    "seed_calendar_fbil",
+    "slv_meta__calendar",
+)
 CHECK = "file_present_when_expected_"
 
 HOLIDAY = date(2026, 10, 2)  # Friday, Gandhi Jayanti
@@ -31,6 +37,11 @@ def store_nse_days(workspace: Workspace, dates: list[date]) -> None:
 
 def store_amfi_days(workspace: Workspace, dates: list[date]) -> None:
     workspace.store_navs({d: {1: "10.0000"} for d in dates})
+
+
+def store_fbil_days(workspace: Workspace, dates: list[date]) -> None:
+    for d in dates:
+        workspace.store_fbil(trade_date=d)
 
 
 def check_status(result: BuildResult) -> str:
@@ -163,3 +174,45 @@ def test_corporate_actions_and_the_security_master_are_not_judged(workspace: Wor
     }
     assert datasets == {"cm_bhavcopy"}
     assert missing(result) == []
+
+
+FBIL_HOLIDAY = date(2026, 10, 20)  # Tuesday, in seed_calendar_fbil
+
+
+def test_an_fbil_bank_holiday_and_weekend_are_not_missing_but_a_lost_weekday_is(
+    workspace: Workspace,
+) -> None:
+    # Monday 19 to Friday 23 October, with the holiday and Wednesday 21 missing.
+    lost = date(2026, 10, 21)
+    store_fbil_days(
+        workspace, days(date(2026, 10, 19), date(2026, 10, 23), skip=(FBIL_HOLIDAY, lost))
+    )
+
+    result = workspace.build(*CHAIN)
+
+    assert check_status(result) == "warn"
+    assert missing(result) == [("fbil", "reference_rates", str(lost), "weekday")]
+    kinds = dict(
+        result.query(
+            "select cast(calendar_date as varchar), expectation from silver.slv_meta__calendar "
+            "where source = 'fbil'"
+        )
+    )
+    assert kinds[str(FBIL_HOLIDAY)] == "holiday"
+
+
+def test_fbil_follows_its_own_holidays_not_nses(workspace: Workspace) -> None:
+    """Wednesday 26 August 2026 closed the banks while NSE traded."""
+    bank_holiday = date(2026, 8, 26)
+    trading = days(date(2026, 8, 25), date(2026, 8, 27))
+    store_nse_days(workspace, trading)
+    store_fbil_days(workspace, [d for d in trading if d != bank_holiday])
+
+    result = workspace.build(*CHAIN)
+
+    assert check_status(result) == "pass"
+    expectations = result.query(
+        "select source, expectation from silver.slv_meta__calendar "
+        "where calendar_date = date '2026-08-26' order by source"
+    )
+    assert expectations == [("fbil", "holiday"), ("nse", "weekday")]

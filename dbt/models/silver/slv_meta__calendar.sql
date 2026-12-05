@@ -3,12 +3,21 @@ with
 -- Only feeds whose absence on a date is meaningful. NSE corporate actions are left out: the
 -- loader asks by ex-date and stores nothing when the day has no actions, so a missing file is
 -- normal there. The security master is a snapshot with no history, so no date is expected.
+-- FBIL follows bank holidays, not NSE's, so it has a calendar of its own.
 feeds as (
     select * from (
         values
             ('amfi', 'navall', 'every_day'),
-            ('nse', 'cm_bhavcopy', 'nse_calendar')
+            ('nse', 'cm_bhavcopy', 'nse_calendar'),
+            ('fbil', 'reference_rates', 'fbil_calendar')
     ) as t(source, dataset, calendar)
+),
+
+-- Each seed lists the exceptions to its own calendar's weekday rule.
+exceptions as (
+    select 'nse_calendar' as calendar, calendar_date, status from {{ ref('seed_calendar_nse') }}
+    union all
+    select 'fbil_calendar' as calendar, calendar_date, status from {{ ref('seed_calendar_fbil') }}
 ),
 
 stored as (
@@ -61,8 +70,8 @@ classified as (
             else 'weekday'
         end as expectation
     from spine
-    left join {{ ref('seed_calendar_nse') }} as exceptions
-        on spine.calendar = 'nse_calendar' and spine.calendar_date = exceptions.calendar_date
+    left join exceptions
+        on spine.calendar = exceptions.calendar and spine.calendar_date = exceptions.calendar_date
 ),
 
 calendar as (
