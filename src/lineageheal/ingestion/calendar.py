@@ -14,6 +14,11 @@ would always equal "present" and a missing file could never show. The seed there
 On the 13 weeks checked, the three weekdays NSE published nothing for were exactly the official
 weekday holidays, which is what makes the observed rows trustworthy.
 
+FBIL publishes its reference rates on bank working days, which follow bank holidays rather than
+NSE's, so it has a seed of its own in the same shape. There is no official list to fetch: its
+rows are `observed`, either missing from one download of the RBI archive's whole range on 29
+November 2026 or confirmed since by asking the archive again for a single day.
+
 AMFI needs no seed: it publishes a report for every calendar day. What varies is the size of the
 report (a market holiday gets a weekend-sized one), and that follows the NSE calendar.
 """
@@ -27,7 +32,8 @@ from pathlib import Path
 
 import structlog
 
-from lineageheal.core.errors import IngestionError, SourceUnavailableError
+from lineageheal.core.errors import IngestionError, SourceBlockedError, SourceUnavailableError
+from lineageheal.ingestion.fbil import FbilReferenceRatesLoader
 from lineageheal.ingestion.http import PoliteFetcher
 from lineageheal.ingestion.nse import NseBhavcopyLoader
 from lineageheal.ingestion.raw_zone import RawZone
@@ -38,9 +44,13 @@ log = structlog.get_logger(__name__)
 HOLIDAY_URL = "https://www.nseindia.com/api/holiday-master"
 NSE_SOURCE = NseBhavcopyLoader.source
 BHAVCOPY_DATASET = NseBhavcopyLoader.dataset
+FBIL_SOURCE = FbilReferenceRatesLoader.source
+FBIL_DATASET = FbilReferenceRatesLoader.dataset
 
 # The repository root holds src/ and dbt/ side by side, in a checkout and in the container.
-DEFAULT_SEED = Path(__file__).resolve().parents[3] / "dbt" / "seeds" / "seed_calendar_nse.csv"
+_SEEDS = Path(__file__).resolve().parents[3] / "dbt" / "seeds"
+DEFAULT_SEED = _SEEDS / "seed_calendar_nse.csv"
+FBIL_SEED = _SEEDS / "seed_calendar_fbil.csv"
 
 SEED_COLUMNS = ("calendar_date", "status", "description", "source", "recorded_on")
 
@@ -81,6 +91,19 @@ class MergeResult:
 
 
 _PRECEDENCE = {EntrySource.NSE_API: 0, EntrySource.OBSERVED: 1}
+
+
+class ObservationStoppedError(SourceBlockedError):
+    """The source refused a request part-way through an observation.
+
+    It carries the entries found before the refusal, so a long run's work is not thrown away:
+    the caller records them and then reports the refusal.
+    """
+
+    def __init__(self, message: str, entries: Sequence["CalendarEntry"]) -> None:
+        """Keep the message and the entries found so far."""
+        super().__init__(message)
+        self.entries = list(entries)
 
 
 def parse_official_holidays(payload: object, *, recorded_on: date) -> list[CalendarEntry]:
@@ -211,36 +234,46 @@ def merge_entries(
     )
 
 
-def observe_nse_sessions(
+def observe_sessions(
     zone: RawZone,
     load: Callable[[date], IngestionResult],
     *,
+    source: str,
+    dataset: str,
+    closed_description: str,
     start: date,
     end: date,
     recorded_on: date,
 ) -> list[CalendarEntry]:
     """Work out from the raw zone which dates were exceptions, confirming closures live.
 
-    A weekday with no stored bhavcopy might be a holiday, or a download that failed. So each
-    such weekday is asked for once more: only if NSE answers that it has nothing is it recorded
-    as closed, and if the file turns up it is stored and the day is not a holiday. A weekend
-    with a stored file is a special session, with no request needed.
+    A weekday with no stored file might be a holiday, or a download that failed. So each such
+    weekday is asked for once more: only if the source answers that it has nothing is it recorded
+    as closed, and if the file turns up it is stored and the day is not a holiday. A weekend with
+    a stored file is a special session, with no request needed.
 
     Args:
-        zone: The raw zone holding the bhavcopies.
-        load: Downloads and stores one date's bhavcopy, as the loader does (and logs the attempt
-            when an ingestion log is configured). Used to confirm closures.
+        zone: The raw zone holding the feed's files.
+        load: Downloads and stores one date's file, as the loader does (and logs the attempt when
+            an ingestion log is configured). Used to confirm closures.
+        source: The publisher, for example `nse`.
+        dataset: The feed whose days are observed.
+        closed_description: What a confirmed closure is recorded as.
         start: First date to look at.
         end: Last date to look at.
         recorded_on: The date to record as the day of observation.
 
     Returns:
         An entry for each closure confirmed and each weekend session found.
+
+    Raises:
+        ObservationStoppedError: The source refused a request; it carries the entries found so
+            far, and nothing more is asked.
     """
     entries: list[CalendarEntry] = []
     day = start
     while day <= end:
-        stored = zone.stored_keys(source=NSE_SOURCE, dataset=BHAVCOPY_DATASET, trade_date=day)
+        stored = zone.stored_keys(source=source, dataset=dataset, trade_date=day)
         if day.weekday() >= 5:
             if stored:
                 entries.append(
@@ -253,21 +286,64 @@ def observe_nse_sessions(
                     )
                 )
         elif not stored:
-            result = load(day)
+            try:
+                result = load(day)
+            except SourceBlockedError as exc:
+                raise ObservationStoppedError(str(exc), entries) from exc
             if result.outcome is IngestionOutcome.NO_DATA:
                 entries.append(
                     CalendarEntry(
-                        day,
-                        DayStatus.CLOSED,
-                        "No bhavcopy published",
-                        EntrySource.OBSERVED,
-                        recorded_on,
+                        day, DayStatus.CLOSED, closed_description, EntrySource.OBSERVED, recorded_on
                     )
                 )
             else:
-                log.info("calendar_gap_was_a_missing_file", trade_date=day.isoformat())
+                log.info(
+                    "calendar_gap_was_a_missing_file", source=source, trade_date=day.isoformat()
+                )
         day += timedelta(days=1)
     return entries
+
+
+def observe_nse_sessions(
+    zone: RawZone,
+    load: Callable[[date], IngestionResult],
+    *,
+    start: date,
+    end: date,
+    recorded_on: date,
+) -> list[CalendarEntry]:
+    """The NSE bhavcopy's closures and weekend sessions, as `observe_sessions` finds them."""
+    return observe_sessions(
+        zone,
+        load,
+        source=NSE_SOURCE,
+        dataset=BHAVCOPY_DATASET,
+        closed_description="No bhavcopy published",
+        start=start,
+        end=end,
+        recorded_on=recorded_on,
+    )
+
+
+def observe_fbil_closures(
+    zone: RawZone,
+    load: Callable[[date], IngestionResult],
+    *,
+    start: date,
+    end: date,
+    recorded_on: date,
+) -> list[CalendarEntry]:
+    """FBIL's bank holidays: weekdays the RBI archive still has no rate for when asked again."""
+    return observe_sessions(
+        zone,
+        load,
+        source=FBIL_SOURCE,
+        dataset=FBIL_DATASET,
+        closed_description="No rate in the RBI archive",
+        start=start,
+        end=end,
+        recorded_on=recorded_on,
+    )
 
 
 def expectation(source: str, day: date, entries: Sequence[CalendarEntry]) -> tuple[str, bool]:

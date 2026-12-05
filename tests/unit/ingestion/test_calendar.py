@@ -9,16 +9,19 @@ import httpx
 import pytest
 import respx
 
-from lineageheal.core.errors import IngestionError, SourceUnavailableError
+from lineageheal.core.errors import IngestionError, SourceBlockedError, SourceUnavailableError
 from lineageheal.ingestion.calendar import (
     DEFAULT_SEED,
+    FBIL_SEED,
     HOLIDAY_URL,
     CalendarEntry,
     DayStatus,
     EntrySource,
+    ObservationStoppedError,
     expectation,
     fetch_official_holidays,
     merge_entries,
+    observe_fbil_closures,
     observe_nse_sessions,
     parse_official_holidays,
     read_seed,
@@ -259,14 +262,16 @@ def test_a_disagreement_is_reported_and_the_existing_entry_is_kept() -> None:
 MONDAY = date(2026, 10, 12)  # a week: Mon 12 to Sun 18 October 2026
 
 
-def zone_with_files(tmp_path: Path, days: list[date]) -> RawZone:
+def zone_with_files(
+    tmp_path: Path, days: list[date], *, source: str = "nse", dataset: str = "cm_bhavcopy"
+) -> RawZone:
     zone = RawZone(LocalObjectStore(tmp_path / "raw"))
     for day in days:
         zone.put_if_absent(
-            source="nse",
-            dataset="cm_bhavcopy",
+            source=source,
+            dataset=dataset,
             trade_date=day,
-            filename=f"BhavCopy_{day:%Y%m%d}.csv.zip",
+            filename=f"{dataset}_{day:%Y%m%d}",
             content=day.isoformat().encode(),
         )
     return zone
@@ -338,6 +343,48 @@ def test_a_range_with_every_weekday_stored_and_no_weekend_files_has_nothing_to_r
 
     assert observe_nse_sessions(zone, asked, start=day(0), end=day(6), recorded_on=TODAY) == []
     assert asked.dates == []
+
+
+def test_an_fbil_weekday_the_archive_still_has_no_rate_for_is_a_bank_holiday(
+    tmp_path: Path,
+) -> None:
+    # An NSE file on the Wednesday must not hide FBIL's gap: each feed is looked up on its own.
+    zone = zone_with_files(
+        tmp_path, [day(0), day(1), day(3), day(4)], source="fbil", dataset="reference_rates"
+    )
+    zone.put_if_absent(
+        source="nse", dataset="cm_bhavcopy", trade_date=day(2), filename="b", content=b"x"
+    )
+    asked = Asked(IngestionOutcome.NO_DATA)
+
+    entries = observe_fbil_closures(zone, asked, start=day(0), end=day(6), recorded_on=TODAY)
+
+    assert entries == [
+        entry("2026-10-14", text="No rate in the RBI archive", source=EntrySource.OBSERVED)
+    ]
+    assert asked.dates == [day(2)]
+
+
+class Refusing(Asked):
+    """Answers the first date it is asked for, then refuses, as RBI's firewall does (D-82)."""
+
+    def __call__(self, day: date) -> IngestionResult:
+        if self.dates:
+            raise SourceBlockedError("HTTP 418 from the RBI archive")
+        return super().__call__(day)
+
+
+def test_a_refusal_stops_the_observation_and_keeps_the_days_found_before_it(
+    tmp_path: Path,
+) -> None:
+    zone = zone_with_files(tmp_path, [day(0), day(3)], source="fbil", dataset="reference_rates")
+    asked = Refusing(IngestionOutcome.NO_DATA)
+
+    with pytest.raises(ObservationStoppedError, match="418") as stopped:
+        observe_fbil_closures(zone, asked, start=day(0), end=day(6), recorded_on=TODAY)
+
+    assert [e.calendar_date for e in stopped.value.entries] == [day(1)]
+    assert asked.dates == [day(1)]  # nothing was asked after the refusal
 
 
 # --- the seed committed to the repository ------------------------------------------------------
@@ -431,3 +478,22 @@ def test_expectation_follows_the_weekday_rule_and_the_seed_exceptions(
 def test_a_source_without_a_calendar_rule_is_refused() -> None:
     with pytest.raises(IngestionError, match="fbil"):
         expectation("fbil", date(2026, 10, 16), [])
+
+
+def test_the_committed_fbil_seed_is_in_the_form_the_tool_writes(tmp_path: Path) -> None:
+    write_seed(tmp_path / "again.csv", read_seed(FBIL_SEED))
+
+    assert (tmp_path / "again.csv").read_bytes() == FBIL_SEED.read_bytes()
+
+
+def test_the_committed_fbil_seed_holds_the_57_observed_weekday_bank_holidays() -> None:
+    """The days missing from the RBI archive's range download of 29 November 2026 (D-93)."""
+    entries = read_seed(FBIL_SEED)
+
+    assert len(entries) == 57
+    assert {(e.status, e.source) for e in entries} == {(DayStatus.CLOSED, EntrySource.OBSERVED)}
+    assert [e.calendar_date for e in entries if e.calendar_date.weekday() >= 5] == []
+    assert (entries[0].calendar_date, entries[-1].calendar_date) == (
+        date(2024, 1, 22),
+        date(2026, 10, 20),
+    )

@@ -7,7 +7,7 @@ ingestion. Results go to stdout; logs go to stderr (see `core.logging`).
 import enum
 import json
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -41,10 +41,15 @@ from lineageheal.ingestion.amfi import AmfiNavLoader, report_filename
 from lineageheal.ingestion.calendar import (
     BHAVCOPY_DATASET,
     DEFAULT_SEED,
+    FBIL_DATASET,
+    FBIL_SEED,
+    FBIL_SOURCE,
     NSE_SOURCE,
     CalendarEntry,
+    ObservationStoppedError,
     fetch_official_holidays,
     merge_entries,
+    observe_fbil_closures,
     observe_nse_sessions,
     read_seed,
     write_seed,
@@ -83,7 +88,8 @@ db_app = typer.Typer(no_args_is_help=True, help="The application database (Postg
 app.add_typer(db_app, name="db")
 calendar_app = typer.Typer(
     no_args_is_help=True,
-    help="The NSE calendar seed: the days a file is expected, so a holiday is not a missing file.",
+    help="The NSE and FBIL calendar seeds: the days a file is expected, so a holiday is not a"
+    " missing file.",
 )
 app.add_typer(calendar_app, name="calendar")
 app.add_typer(bench_app, name="bench")
@@ -796,7 +802,7 @@ def search_knowledge(
         )
 
 
-# --- the NSE calendar seed -----------------------------------------------------------------
+# --- the NSE and FBIL calendar seeds -------------------------------------------------------
 
 SeedOption = Annotated[
     Path,
@@ -843,20 +849,55 @@ def calendar_observe_nse(
     asked for again, and counts as closed only if NSE still has nothing. Run a backfill over
     the range first; days it could not fetch are asked for here and stored if they exist.
     """
+    _observe_into_seed(observe_nse_sessions, NSE_SOURCE, BHAVCOPY_DATASET, start, end, seed)
+
+
+@calendar_app.command("observe-fbil")
+def calendar_observe_fbil(
+    start: Annotated[datetime, typer.Option("--start", formats=[DATE_FORMAT])],
+    end: Annotated[datetime, typer.Option("--end", formats=[DATE_FORMAT])],
+    seed: SeedOption = FBIL_SEED,
+) -> None:
+    """Record, from the raw zone, the weekdays FBIL published no rate (bank holidays).
+
+    FBIL has no holiday list to fetch, so this is how its calendar seed grows. A weekday with no
+    stored file is asked of the RBI archive again, one request each, and counts as closed only if
+    the archive still has no rate. Run `backfill fbil` over the range first, so only real gaps
+    are asked for. If RBI refuses a request, the days found so far are recorded and it stops.
+    """
+    _observe_into_seed(observe_fbil_closures, FBIL_SOURCE, FBIL_DATASET, start, end, seed)
+
+
+def _observe_into_seed(
+    observer: Callable[..., list[CalendarEntry]],
+    source: str,
+    dataset: str,
+    start: datetime,
+    end: datetime,
+    seed: Path,
+) -> None:
+    """Observe a range with the feed's own loader and merge what was found into its seed.
+
+    A refusal part-way through still records the days confirmed before it, then exits 1.
+    """
     first, last = start.date(), end.date()
     if first < EARLIEST_BACKFILL or last < first:
         raise typer.BadParameter(f"the range must start on {EARLIEST_BACKFILL} or later")
     with (
         _exit_on_project_errors(),
         _open_recorder() as recorder,
-        _open_loader(Source(NSE_SOURCE), BHAVCOPY_DATASET) as loader,
+        _open_loader(Source(source), dataset) as loader,
     ):
         zone = RawZone(open_store(get_settings()))
-        observed = observe_nse_sessions(
-            zone,
-            lambda day: _load_and_record(loader, recorder, day),
-            start=first,
-            end=last,
-            recorded_on=today_ist(),
-        )
+        try:
+            observed = observer(
+                zone,
+                lambda day: _load_and_record(loader, recorder, day),
+                start=first,
+                end=last,
+                recorded_on=today_ist(),
+            )
+        except ObservationStoppedError as exc:
+            _merge_into_seed(seed, exc.entries)
+            raise
         _merge_into_seed(seed, observed)

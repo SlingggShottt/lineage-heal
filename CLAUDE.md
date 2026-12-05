@@ -125,6 +125,7 @@ uv run lineageheal ingest fbil --date 2026-11-20   # rates from the RBI archive;
 uv run lineageheal backfill amfi --start 2026-10-01 --end 2026-10-15   # resumes; --refresh re-downloads, --skip-weekends for NSE and FBIL
 uv run lineageheal db upgrade                    # needs DATABASE_URL and `make up`
 uv run lineageheal calendar fetch-nse            # NSE's official holidays for this year into the calendar seed
+uv run lineageheal calendar observe-fbil --start 2026-11-01 --end 2026-11-30   # FBIL's bank holidays from the raw zone; asks RBI once per weekday with no file
 uv run lineageheal log --limit 10                # recent ingestion attempts
 uv run lineageheal signals RUN_ID                # failure signals recorded for a pipeline run
 uv run lineageheal index                         # embed docs/runbooks into the knowledge index; needs DATABASE_URL
