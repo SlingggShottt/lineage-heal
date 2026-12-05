@@ -22,7 +22,7 @@ from lineageheal.agents.prompt_registry import untrusted
 from lineageheal.agents.tools.data_access import RawFileReader, Warehouse
 from lineageheal.core.errors import LineageHealError
 from lineageheal.core.signals import RunSummary
-from lineageheal.ingestion.calendar import DEFAULT_SEED
+from lineageheal.ingestion.calendar import CALENDAR_SEEDS
 from lineageheal.lineage.service import LineageService
 from lineageheal.rag.retriever import Retriever
 from lineageheal.store.ingestion_log import IngestionLogRepository
@@ -63,7 +63,8 @@ class ToolContext:
     retriever: Retriever | None = None
     raw_files: RawFileReader | None = None
     warehouse: Warehouse | None = None
-    calendar_seed: Path = DEFAULT_SEED
+    # Each feed's own calendar seed; a feed missing here has no calendar to consult.
+    calendar_seeds: Mapping[str, Path] = field(default_factory=lambda: dict(CALENDAR_SEEDS))
 
 
 @dataclass(frozen=True)

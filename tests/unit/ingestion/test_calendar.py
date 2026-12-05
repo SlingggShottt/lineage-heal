@@ -11,6 +11,7 @@ import respx
 
 from lineageheal.core.errors import IngestionError, SourceBlockedError, SourceUnavailableError
 from lineageheal.ingestion.calendar import (
+    CALENDAR_SEEDS,
     DEFAULT_SEED,
     FBIL_SEED,
     HOLIDAY_URL,
@@ -462,6 +463,9 @@ def exception_on(day: date, status: DayStatus) -> CalendarEntry:
         ("nse", date(2026, 10, 17), ("weekend", False)),
         ("nse", date(2026, 10, 20), ("holiday", False)),  # listed as closed
         ("nse", date(2026, 10, 24), ("special_session", True)),  # a Saturday with a session
+        ("fbil", date(2026, 10, 16), ("weekday", True)),
+        ("fbil", date(2026, 10, 17), ("weekend", False)),
+        ("fbil", date(2026, 10, 20), ("holiday", False)),
     ],
 )
 def test_expectation_follows_the_weekday_rule_and_the_seed_exceptions(
@@ -476,8 +480,20 @@ def test_expectation_follows_the_weekday_rule_and_the_seed_exceptions(
 
 
 def test_a_source_without_a_calendar_rule_is_refused() -> None:
-    with pytest.raises(IngestionError, match="fbil"):
-        expectation("fbil", date(2026, 10, 16), [])
+    with pytest.raises(IngestionError, match="ecb"):
+        expectation("ecb", date(2026, 10, 16), [])
+
+
+def test_every_feed_with_a_calendar_rule_but_amfi_has_its_own_seed() -> None:
+    assert dict(CALENDAR_SEEDS) == {"nse": DEFAULT_SEED, "fbil": FBIL_SEED}
+
+
+def test_fbil_and_nse_disagree_where_their_seeds_do() -> None:
+    """26 August 2026: a bank holiday for FBIL, a trading day for NSE (LH-108)."""
+    day = date(2026, 8, 26)
+
+    assert expectation("fbil", day, read_seed(FBIL_SEED)) == ("holiday", False)
+    assert expectation("nse", day, read_seed(DEFAULT_SEED)) == ("weekday", True)
 
 
 def test_the_committed_fbil_seed_is_in_the_form_the_tool_writes(tmp_path: Path) -> None:

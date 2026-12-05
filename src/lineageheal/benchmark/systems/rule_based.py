@@ -142,13 +142,18 @@ def models_reading(manifest: dict[str, Any], feed: str, dataset: str) -> list[st
     )
 
 
+# Feeds dbt reads from the staged area rather than the raw file (D-22, D-82).
+STAGED_FEEDS = frozenset({"nse", "fbil"})
+
+
 def newest_headers(raw_zone: Path, feed: str, dataset: str) -> tuple[list[str], list[str]] | None:
     """The column names of the second newest and the newest stored file of a dataset.
 
-    Archived feeds are read from their staged copy, which is the same file unzipped. None when
-    fewer than two dates have a file.
+    Feeds whose raw file is packaged are read from their staged copy: NSE's zip unzipped and
+    FBIL's HTML table as CSV, both with the header dbt reads. None when fewer than two dates
+    have a file.
     """
-    area = "staged" if feed == "nse" else "raw"
+    area = "staged" if feed in STAGED_FEEDS else "raw"
     separator = ";" if feed == "amfi" else ","
     folders = sorted(
         (raw_zone / area / f"source={feed}" / f"dataset={dataset}").glob("trade_date=*")

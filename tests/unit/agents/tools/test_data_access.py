@@ -19,6 +19,16 @@ from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.ingestion.raw_zone import RawZone
 
 DAY = date(2026, 10, 15)
+FBIL_SAMPLE = (
+    Path(__file__).parents[3] / "fixtures/fbil/reference_rates_2026-11-16_2026-11-20_sample.xls"
+)
+FBIL_COLUMNS = (
+    "Date",
+    "USD (INR / 1 USD)",
+    "GBP (INR / 1 GBP)",
+    "EUR (INR / 1 EUR)",
+    "JPY (INR / 100 JPY)",
+)
 
 
 @pytest.fixture
@@ -64,6 +74,21 @@ def test_a_zipped_csv_gzipped_csv_and_json_are_all_read(zone: RawZone) -> None:
     assert reader.schema("nse", "corporate_actions", DAY).columns == ("symbol", "exDate")
 
 
+def test_fbil_header_is_the_first_row_of_its_html_table(zone: RawZone) -> None:
+    """Read as text, the first line is a style tag and every column the models read looks gone."""
+    store(zone, "fbil", "reference_rates", "reference_rates.xls", FBIL_SAMPLE.read_bytes())
+
+    assert RawFileReader(zone).schema("fbil", "reference_rates", DAY).columns == FBIL_COLUMNS
+
+
+def test_an_fbil_day_without_a_rate_still_has_its_header(zone: RawZone) -> None:
+    sample = FBIL_SAMPLE.read_bytes()
+    header_only = sample[: sample.index(b"</tr>") + len(b"</tr>")] + b"\r\n</table>"
+    store(zone, "fbil", "reference_rates", "reference_rates.xls", header_only)
+
+    assert RawFileReader(zone).schema("fbil", "reference_rates", DAY).columns == FBIL_COLUMNS
+
+
 def test_the_latest_stored_version_is_the_one_read(zone: RawZone) -> None:
     store(zone, "amfi", "navall", "r.txt", b"A;B\n")
     store(zone, "amfi", "navall", "r.txt", b"A;B;C\n")
@@ -78,6 +103,7 @@ def test_the_latest_stored_version_is_the_one_read(zone: RawZone) -> None:
         ("c.json", b"{}", "not a list of records"),
         ("c.json", b"[", "not valid JSON"),
         ("r.txt", b"\n\n", "empty"),
+        ("r.xls", b"<table><tr><td>Date</td>", "not a readable table"),
     ],
 )
 def test_an_unreadable_file_is_reported_not_raised_as_a_crash(

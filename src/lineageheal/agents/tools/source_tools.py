@@ -16,7 +16,7 @@ from lineageheal.agents.tools.base import (
 )
 from lineageheal.ingestion.calendar import expectation, read_seed
 
-Source = Literal["amfi", "nse"]
+Source = Literal["amfi", "nse", "fbil"]
 MAX_HITS = 5
 MAX_HIT_CHARACTERS = 1200
 MAX_ERROR_CHARACTERS = 300
@@ -27,7 +27,8 @@ class GetIngestionLogArguments(ToolArguments):
 
     source: Source
     dataset: str = Field(
-        pattern=r"^[a-z_]{1,64}$", description="For example 'navall' or 'cm_bhavcopy'."
+        pattern=r"^[a-z_]{1,64}$",
+        description="For example 'navall', 'cm_bhavcopy' or 'reference_rates'.",
     )
     trade_date: date = Field(description="The trade date, as YYYY-MM-DD.")
 
@@ -66,8 +67,13 @@ class GetCalendarArguments(ToolArguments):
 
 
 def get_calendar(context: ToolContext, args: GetCalendarArguments) -> Payload:
-    """Whether the feed was expected to publish a file on a date, and why."""
-    entries = read_seed(context.calendar_seed)
+    """Whether the feed was expected to publish a file on a date, and why.
+
+    Each feed is judged by its own seed: FBIL follows bank holidays, NSE its own closures, and
+    AMFI publishes every day and has none.
+    """
+    seed = context.calendar_seeds.get(args.source)
+    entries = read_seed(seed) if seed is not None else []
     reason, expected = expectation(args.source, args.trade_date, entries)
     entry = next((e for e in entries if e.calendar_date == args.trade_date), None)
     return {

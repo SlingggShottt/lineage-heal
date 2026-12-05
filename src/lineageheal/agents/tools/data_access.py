@@ -22,8 +22,9 @@ from typing import Any
 
 import duckdb
 
-from lineageheal.core.errors import LineageHealError, StorageError
+from lineageheal.core.errors import IngestionError, LineageHealError, StorageError
 from lineageheal.ingestion.raw_zone import RawZone
+from lineageheal.ingestion.staging import parse_html_table
 
 # Longest a single query may run before it is interrupted.
 QUERY_TIMEOUT_SECONDS = 5.0
@@ -145,6 +146,8 @@ class RawFileReader:
 
     @staticmethod
     def _header(data: bytes, key: str, delimiter: str) -> tuple[str, ...]:
+        if key.endswith(".xls"):
+            return _table_header(data)
         try:
             if key.endswith(".zip"):
                 with zipfile.ZipFile(BytesIO(data)) as archive:
@@ -167,6 +170,18 @@ class RawFileReader:
             if line.strip():
                 return tuple(part.strip() for part in line.split(delimiter))
         raise DataAccessError("The stored file is empty")
+
+
+def _table_header(data: bytes) -> tuple[str, ...]:
+    """The first row of an HTML table saved as `.xls`, as the RBI archive serves FBIL's rates.
+
+    Read with the parser the stager uses, so the tool sees the names dbt reads from the staged
+    CSV. The whole file is parsed, since a cut-off table is refused; FBIL's files are one date.
+    """
+    try:
+        return tuple(cell.strip() for cell in parse_html_table(data)[0])
+    except IngestionError as exc:
+        raise DataAccessError(f"The stored file is not a readable table: {exc}") from exc
 
 
 def _json_keys(head: bytes, size: int) -> tuple[str, ...]:
