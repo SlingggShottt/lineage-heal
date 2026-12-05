@@ -574,6 +574,50 @@ def test_a_split_is_not_expected_to_match_because_par_value_moves(workspace: Wor
     assert workspace.build(*CROSS_FEED_CHAIN).success
 
 
+LATER = date(2026, 10, 23)  # a week after the sample actions' ex-date
+
+
+def later_split(symbol: str, old: str, new: str) -> bytes:
+    subject = f"Face Value Split (Sub-Division) - From Rs {old}/- Per Share To Rs {new}/- Per Share"
+    return actions_json([action(symbol, subject, exDate="23-Oct-2026", recDate="23-Oct-2026")])
+
+
+def test_a_face_value_fetched_after_a_later_split_is_not_a_unit_change(
+    workspace: Workspace,
+) -> None:
+    """NSE gives the face value at fetch time: TDPOWERSYS's dividend said Re 1 before its split."""
+    records = [dict(r) for r in ACTIONS]
+    next(r for r in records if r["symbol"] == "HCLTECH")["faceVal"] = "1"  # master: Rs 2
+    workspace.store_security_master(master_with(MATCHING_PAR))
+    workspace.store_corporate_actions(actions_json(records))
+    workspace.store_corporate_actions(later_split("HCLTECH", "2", "1"), ex_date=LATER)
+
+    result = workspace.build(*CROSS_FEED_CHAIN)
+
+    assert result.statuses[PAR_CHECK] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("face_value", "split_symbol", "split_to"),
+    [
+        ("1", None, None),  # no later split explains it
+        ("1", "CRAMC", "1"),  # a later split of another symbol does not
+        ("3", "HCLTECH", "1"),  # the face value is not what the later split made it
+    ],
+)
+def test_a_mismatch_a_later_split_does_not_explain_still_fails(
+    workspace: Workspace, face_value: str, split_symbol: str | None, split_to: str | None
+) -> None:
+    records = [dict(r) for r in ACTIONS]
+    next(r for r in records if r["symbol"] == "HCLTECH")["faceVal"] = face_value
+    workspace.store_security_master(master_with(MATCHING_PAR))
+    workspace.store_corporate_actions(actions_json(records))
+    if split_symbol and split_to:
+        workspace.store_corporate_actions(later_split(split_symbol, "2", split_to), ex_date=LATER)
+
+    assert workspace.build(*CROSS_FEED_CHAIN).failed() == {PAR_CHECK}
+
+
 # --- NSE securities ----------------------------------------------------------------------
 
 

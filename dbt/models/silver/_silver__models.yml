@@ -280,7 +280,10 @@ models:
         data_tests:
           - non_negative
       - name: face_value_inr
-        description: Face value in rupees as published with the action. Null when not stated.
+        description: >
+          Face value in rupees as published with the action. Null when not stated. NSE states the
+          face value when the file is fetched, not on the ex-date, so an action fetched after a
+          later split carries the post-split face value (LH-122).
         data_tests:
           - non_negative
       - name: record_date
