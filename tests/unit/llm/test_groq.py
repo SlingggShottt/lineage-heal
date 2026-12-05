@@ -15,6 +15,7 @@ from lineageheal.llm.types import (
     LLMRequest,
     ModelTier,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
 )
 
@@ -180,4 +181,37 @@ def test_an_empty_answer_is_transient() -> None:
     )
 
     with pytest.raises(ServerError, match="length"):
+        provider().complete(LLMRequest(prompt="why?"))
+
+
+@respx.mock
+def test_a_request_above_the_tokens_per_minute_is_too_large_not_rejected() -> None:
+    # What Groq's free tier answered on 29 November 2026 for an 8,179-token Fixer retry (LH-126).
+    respx.post(URL).mock(
+        return_value=httpx.Response(
+            413,
+            json={
+                "error": {
+                    "message": "Request too large for model on tokens per minute (TPM): "
+                    "Limit 8000, Requested 8179",
+                    "type": "tokens",
+                    "code": "rate_limit_exceeded",
+                }
+            },
+        )
+    )
+
+    with pytest.raises(RequestTooLargeError, match="8179"):
+        provider().complete(LLMRequest(prompt="why?"))
+
+
+@respx.mock
+def test_a_request_beyond_the_context_window_is_too_large() -> None:
+    respx.post(URL).mock(
+        return_value=httpx.Response(
+            400, json={"error": {"message": "too long", "code": "context_length_exceeded"}}
+        )
+    )
+
+    with pytest.raises(RequestTooLargeError):
         provider().complete(LLMRequest(prompt="why?"))

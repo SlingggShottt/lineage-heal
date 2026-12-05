@@ -13,6 +13,7 @@ from lineageheal.llm.types import (
     LLMRequest,
     ModelTier,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
     StructuredOutputError,
 )
@@ -292,3 +293,37 @@ def test_a_rejected_request_does_not_start_a_cooldown() -> None:
         llm.complete(REQUEST)
 
     assert llm.complete(REQUEST).provider == "picky"
+
+
+def test_a_request_too_large_for_one_provider_goes_to_the_next_at_once() -> None:
+    waits = Waits()
+    small = FakeProvider("groq", [RequestTooLargeError("8179 tokens over 8000")])
+    large = FakeProvider("gemini", ["fits here"])
+
+    answer = client(small, large, waits=waits).complete(REQUEST)
+
+    assert (answer.provider, answer.text) == ("gemini", "fits here")
+    assert len(small.requests) == 1  # never retried: the same request would be refused again
+    assert waits.seconds == []
+
+
+def test_a_request_too_large_everywhere_surfaces_without_waiting() -> None:
+    waits = Waits()
+    only = FakeProvider("groq", [RequestTooLargeError("too large"), "unused"])
+
+    with pytest.raises(RequestTooLargeError):
+        client(only, waits=waits).complete(REQUEST)
+
+    assert len(only.requests) == 1
+    assert waits.seconds == []
+
+
+def test_a_request_too_large_does_not_start_a_cooldown() -> None:
+    clock = Clock()
+    small = FakeProvider("small", [RequestTooLargeError("too large"), "short one fits"])
+    large = FakeProvider("large", ["long one fits"])
+    llm = timed(small, large, clock=clock, cooldown=60.0)
+
+    assert llm.complete(REQUEST).provider == "large"
+    # The small provider is healthy, so the next (smaller) request still goes to it first.
+    assert llm.complete(REQUEST).provider == "small"

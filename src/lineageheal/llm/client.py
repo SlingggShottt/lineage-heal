@@ -1,7 +1,9 @@
 """The one entry point agents use to call a model (IF-SW-05, NFR-REL-03).
 
 The client puts a rate limiter in front of each provider, retries transient failures with
-backoff, and moves to the next provider when one keeps failing or is out of quota. A request the
+backoff, and moves to the next provider when one keeps failing or is out of quota. A request
+larger than one provider accepts goes straight to the next, without a retry, a wait or a
+cooldown, since that provider is healthy and would refuse the same request again. A request the
 provider rejects outright is raised at once, since another attempt would fail the same way.
 Structured output is validated against a Pydantic model, with one correction round if the model
 returns something that does not fit.
@@ -26,6 +28,7 @@ from lineageheal.llm.types import (
     LLMError,
     LLMRequest,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
     StructuredCompletion,
     StructuredOutputError,
@@ -109,6 +112,14 @@ class LLMClient:
             has_next = position < len(order) - 1
             try:
                 completion = self._call(endpoint, request, has_next=has_next)
+            except RequestTooLargeError as error:
+                log.warning(
+                    "llm_request_too_large",
+                    provider=endpoint.provider.name,
+                    falling_back=has_next,
+                )
+                last = error
+                continue
             except (RateLimitedError, ServerError) as error:
                 log.warning(
                     "llm_provider_failed",

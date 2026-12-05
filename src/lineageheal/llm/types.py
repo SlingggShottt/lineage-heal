@@ -80,5 +80,14 @@ class BadRequestError(LLMError):
     """The provider rejected the request itself (bad key, bad parameters). Retrying cannot help."""
 
 
+class RequestTooLargeError(LLMError):
+    """The request is larger than this provider accepts at once; a provider with a higher limit may.
+
+    Not a quota that a wait would clear: on a free tier a single request can exceed the tokens
+    allowed per minute, and the same request is refused again after any wait. So the client
+    neither retries nor waits on that provider, and does not treat it as unhealthy either.
+    """
+
+
 class StructuredOutputError(LLMError):
     """The model did not return JSON that fits the requested schema, even after a correction."""

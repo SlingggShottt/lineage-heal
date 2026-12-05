@@ -15,6 +15,7 @@ from lineageheal.llm.types import (
     LLMRequest,
     ModelTier,
     RateLimitedError,
+    RequestTooLargeError,
     ServerError,
 )
 
@@ -244,3 +245,15 @@ def test_a_cap_spent_on_thinking_is_a_transient_failure_that_names_the_reason() 
 
     with pytest.raises(ServerError, match="MAX_TOKENS"):
         provider().complete(LLMRequest(prompt="why?", max_output_tokens=64))
+
+
+@respx.mock
+def test_a_payload_too_large_is_too_large_not_rejected() -> None:
+    respx.post(STANDARD_URL).mock(
+        return_value=httpx.Response(413, json={"error": {"message": f"too big for {KEY}"}})
+    )
+
+    with pytest.raises(RequestTooLargeError) as caught:
+        provider().complete(LLMRequest(prompt="why?"))
+
+    assert KEY not in str(caught.value)

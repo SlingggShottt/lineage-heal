@@ -5,10 +5,18 @@ those it changes. A model can only change a file it was shown, and every path an
 checked by `build_patch` before the result is returned, so what comes out is something the
 sandbox may safely apply. An answer the checks refuse is sent back once with the reason. Running
 the patch is the sandbox's job (LH-053), and storing it is `FixRepository`.
+
+A request must also fit the model's free tier (LH-126): Groq refuses any single request above
+its tokens per minute. With a prompt budget set, files are dropped from the end of what is shown
+(the models furthest downstream, then the schema files) and then the failure output is shortened,
+until the prompt fits. The root cause's own model is always shown; if it alone does not fit, the
+Fixer says so instead of sending a request that would be refused.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -36,6 +44,15 @@ AGENT = "fixer"
 PURPOSE = "patch"
 MAX_CONTEXT_FILES = 6
 FILE_TAG = "file"
+# Token counts are estimated, not measured: no tokenizer is shared by every provider. The refused
+# Fixer request of 30 November was about 4.1 characters per token (dbt SQL and YAML), so 3.5 errs
+# towards dropping a file too many rather than sending a request that is refused.
+CHARACTERS_PER_TOKEN = 3.5
+# The client adds the reply's JSON Schema and an instruction to the system prompt.
+SCHEMA_OVERHEAD_CHARACTERS = len(json.dumps(PatchProposal.model_json_schema())) + 200
+# How much sandbox output a revised attempt sees, and the shorter cut used to fit a budget.
+FEEDBACK_CHARACTERS = 1500
+SHORT_FEEDBACK_CHARACTERS = 400
 
 
 class FixerStatus(StrEnum):
@@ -46,6 +63,7 @@ class FixerStatus(StrEnum):
     DECLINED = "declined"  # the model said the files shown cannot fix it
     REJECTED = "rejected"  # every answer failed the checks
     UNAVAILABLE = "unavailable"  # the model could not be reached
+    TOO_LARGE = "too_large"  # the root cause's model alone exceeds the prompt budget
 
 
 @dataclass(slots=True)
@@ -74,6 +92,7 @@ class Fixer:
         *,
         limits: PatchLimits = DEFAULT_LIMITS,
         max_llm_calls: int = 2,
+        max_prompt_tokens: int | None = None,
         prompts: PromptRegistry | None = None,
     ) -> None:
         """Create a fixer.
@@ -84,6 +103,7 @@ class Fixer:
             project_root: The repository root; patch paths are relative to it.
             limits: The patch size limits.
             max_llm_calls: The first answer plus corrections for an answer the checks refuse.
+            max_prompt_tokens: The largest prompt to send, in estimated tokens; None for no limit.
             prompts: The prompt registry; the project's own when omitted.
         """
         self._client = client
@@ -91,6 +111,7 @@ class Fixer:
         self._root = project_root
         self._limits = limits
         self._max_calls = max_llm_calls
+        self._max_prompt_tokens = max_prompt_tokens
         self._prompts = prompts or PromptRegistry()
 
     def propose(self, incident: StoredIncident, feedback: str | None = None) -> FixerResult:
@@ -120,23 +141,34 @@ class Fixer:
         prompt = self._prompts.get(AGENT, PURPOSE)
         result = FixerResult(FixerStatus.REJECTED)
         problem = feedback
-        for _ in range(self._max_calls):
-            request = LLMRequest(
-                prompt=prompt.render(
-                    summary=incident.summary,
-                    root_node=cause["node"],
-                    explanation=cause.get("explanation") or "",
-                    fix_reason=cause.get("fix_reason") or "",
-                    files="\n".join(
-                        f"{path}\n{untrusted(text, FILE_TAG, len(text))}"
-                        for path, text in shown.items()
-                    ),
-                    feedback=_feedback(problem),
-                    max_files=self._limits.max_files,
-                    max_lines=self._limits.max_changed_lines,
+
+        def render(files: dict[str, str], problem: str | None, feedback_characters: int) -> str:
+            return prompt.render(
+                summary=incident.summary,
+                root_node=cause["node"],
+                explanation=cause.get("explanation") or "",
+                fix_reason=cause.get("fix_reason") or "",
+                files="\n".join(
+                    f"{path}\n{untrusted(text, FILE_TAG, len(text))}"
+                    for path, text in files.items()
                 ),
-                tier=ModelTier.STANDARD,
+                feedback=_feedback(problem, feedback_characters),
+                max_files=self._limits.max_files,
+                max_lines=self._limits.max_changed_lines,
             )
+
+        for _ in range(self._max_calls):
+            fitted = self._fit(render, shown, problem)
+            if fitted is None:
+                needed = _estimated_tokens(render(dict(list(shown.items())[:1]), problem, 0))
+                result.status = FixerStatus.TOO_LARGE
+                result.reason = (
+                    f"the root cause's model alone needs about {needed} tokens, over the prompt "
+                    f"budget of {self._max_prompt_tokens} (FIXER_MAX_PROMPT_TOKENS)"
+                )
+                return result
+            text, visible = fitted
+            request = LLMRequest(prompt=text, tier=ModelTier.STANDARD)
             try:
                 answer = self._client.complete_structured(request, PatchProposal)
             except LLMError as error:
@@ -155,7 +187,7 @@ class Fixer:
                 result.reason = proposal.declined_reason
                 return result
             try:
-                result.patch = self._check(proposal, shown)
+                result.patch = self._check(proposal, visible)
             except PatchError as error:
                 problem = f"your previous answer was rejected: {error}"
                 result.reason = str(error)
@@ -165,6 +197,41 @@ class Fixer:
             result.reason = ""
             return result
         return result
+
+    def _fit(
+        self,
+        render: Callable[[dict[str, str], str | None, int], str],
+        shown: dict[str, str],
+        problem: str | None,
+    ) -> tuple[str, dict[str, str]] | None:
+        """The prompt to send and the files it shows, trimmed to the budget, or None.
+
+        Files leave from the end of `shown`, which lists the root cause's model first, then its
+        schema files, then the models downstream of it, so the least relevant go first. The
+        failure output is shortened only once the root cause's model is all that is left.
+        """
+        files = dict(shown)
+        for feedback_characters in (FEEDBACK_CHARACTERS, SHORT_FEEDBACK_CHARACTERS):
+            while True:
+                text = render(files, problem, feedback_characters)
+                if self._fits(text):
+                    if len(files) < len(shown) or feedback_characters != FEEDBACK_CHARACTERS:
+                        log.info(
+                            "fixer_prompt_trimmed",
+                            dropped=[path for path in shown if path not in files],
+                            feedback_characters=feedback_characters,
+                            estimated_tokens=_estimated_tokens(text),
+                        )
+                    return text, files
+                if len(files) == 1:
+                    break
+                files.pop(next(reversed(files)))
+        return None
+
+    def _fits(self, text: str) -> bool:
+        return self._max_prompt_tokens is None or (
+            _estimated_tokens(text) <= self._max_prompt_tokens
+        )
 
     def _check(self, proposal: PatchProposal, shown: dict[str, str]) -> Patch:
         edits = [(edit.path, edit.new_content) for edit in proposal.edits]
@@ -216,7 +283,12 @@ def _table_of(node: str) -> str:
     return node.rsplit(".", 1)[0]
 
 
-def _feedback(problem: str | None) -> str:
-    if not problem:
+def _estimated_tokens(prompt: str) -> int:
+    """Tokens a request with this prompt costs, including the schema the client adds."""
+    return int((len(prompt) + SCHEMA_OVERHEAD_CHARACTERS) / CHARACTERS_PER_TOKEN) + 1
+
+
+def _feedback(problem: str | None, characters: int = FEEDBACK_CHARACTERS) -> str:
+    if not problem or characters <= 0:
         return ""
-    return f"\nA previous attempt failed: {untrusted(problem, 'feedback', 1500)}\nFix that.\n"
+    return f"\nA previous attempt failed: {untrusted(problem, 'feedback', characters)}\nFix that.\n"
