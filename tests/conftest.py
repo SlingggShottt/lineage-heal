@@ -68,7 +68,9 @@ def _reset_structlog() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _clean_settings_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Remove all settings variables from the process environment for this test."""
-    for name in _SETTINGS_VARIABLES:
+    # Every field, not only the listed ones: importing dbt loads the .env in the working folder
+    # into the process, so a setting missing from the list would reach tests from a real .env.
+    for name in {*_SETTINGS_VARIABLES, *(field.upper() for field in Settings.model_fields)}:
         monkeypatch.delenv(name, raising=False)
     # A developer's own .env sets real values (a database URL, API keys). Tests that run from
     # the repository root would read it and could act on the real services it points at.

@@ -18,10 +18,12 @@ up: ## Start local services (Postgres with pgvector) and wait until healthy
 down: ## Stop local services (data stays in the pgdata volume)
 	docker compose down
 
-# DAGSTER_HOME holds the instance settings (dagster_home/dagster.yaml). Dagster also reads .env
-# from here, so RAW_ZONE_DIR and the other settings apply to the runs it launches.
+# DAGSTER_HOME holds the instance settings (dagster_home/dagster.yaml). Dagster is started from
+# there because `dagster dev` copies a .env in its working folder over the shell's variables;
+# that folder has none, so the settings read the repository's .env themselves and a variable
+# exported in the shell wins, as it does on the command line (D-105).
 dagster: ## Start the Dagster UI and daemon at http://localhost:3000
-	DAGSTER_HOME=$(CURDIR)/dagster_home uv run dagster dev -m lineageheal.orchestration.definitions
+	cd dagster_home && DAGSTER_HOME=$(CURDIR)/dagster_home uv run dagster dev -m lineageheal.orchestration.definitions -d $(CURDIR)
 
 api: ## Start the HTTP API at http://localhost:8000 (OpenAPI docs at /docs)
 	uv run lineageheal api --reload

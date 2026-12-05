@@ -37,7 +37,7 @@ AMFI publishes **every** day, so the calendar check warns if a day between two s
 
 ### The pasted block
 
-Use two terminals side by side, with a large font. In **both**, paste this block once. It gives the demo its own raw folder, its own DuckDB file and its own Postgres database, so your development data and the faults you inject never mix.
+Use two terminals side by side, with a large font. In **both**, paste this block once. It gives the demo its own raw folder, its own DuckDB file and its own Postgres database, so your development data and the faults you inject never mix. Exported variables win over `.env` for `make dagster` too, so a Dagster started from this terminal uses the demo's folders (LH-112).
 
 ```bash
 export D=2026-11-25 P=2026-11-23 H=2026-11-24 W=2026-11-21

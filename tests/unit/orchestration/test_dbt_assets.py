@@ -11,7 +11,7 @@ import dagster as dg
 import pytest
 
 from lineageheal.core.errors import ConfigurationError, StorageError
-from lineageheal.core.settings import get_settings
+from lineageheal.core.settings import REPO_ROOT, get_settings
 from lineageheal.core.signals import SignalKind
 from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.orchestration import dbt_assets
@@ -211,40 +211,37 @@ def test_a_missing_dbt_project_is_explained(
 # --- the paths dbt is given ----------------------------------------------------------------
 
 
-def test_a_relative_raw_zone_is_resolved_where_the_loaders_resolve_it(
+def test_a_relative_raw_zone_is_given_to_dbt_from_the_repository_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Dbt starts in dbt/, so it must be given the folder the loaders (which start here) use."""
+    """Dbt starts in dbt/ and Dagster in dagster_home/; both must mean the loaders' folder."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RAW_ZONE_DIR", "data/raw")
-    monkeypatch.setattr(dbt_assets, "DATA_DIR", tmp_path / "db")
+    monkeypatch.setenv("DBT_DATA_DIR", str(tmp_path / "db"))
     get_settings.cache_clear()
 
-    assert dbt_assets.dbt_environment()["RAW_ZONE_DIR"] == str(tmp_path / "data" / "raw")
+    assert dbt_assets.dbt_environment()["RAW_ZONE_DIR"] == str(REPO_ROOT / "data" / "raw")
 
 
-def test_the_default_raw_zone_is_also_made_absolute(
+def test_the_exported_database_folder_is_given_to_dbt_and_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(dbt_assets, "DATA_DIR", tmp_path / "db")
-    get_settings.cache_clear()
-
-    assert dbt_assets.dbt_environment()["RAW_ZONE_DIR"] == str(tmp_path / ".data" / "raw")
-
-
-def test_the_database_folder_is_absolute_and_created_because_duckdb_will_not(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    """A demo exports its own DBT_DATA_DIR; it was ignored until LH-112. DuckDB makes no folder."""
     folder = tmp_path / "a" / "b"
-    monkeypatch.setattr(dbt_assets, "DATA_DIR", folder)
+    monkeypatch.setenv("DBT_DATA_DIR", str(folder))
+    get_settings.cache_clear()
 
     assert dbt_assets.dbt_environment()["DBT_DATA_DIR"] == str(folder)
     assert folder.is_dir()
 
 
-def test_the_database_folder_sits_at_the_repository_root_beside_dbt() -> None:
-    assert dbt_assets.DBT_DIR.parent / ".data" == dbt_assets.DATA_DIR
+def test_the_default_database_folder_sits_at_the_repository_root_beside_dbt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DBT_DATA_DIR", raising=False)
+    get_settings.cache_clear()
+
+    assert get_settings().dbt_data_dir == dbt_assets.DBT_DIR.parent / ".data"
 
 
 # --- parsing on demand ---------------------------------------------------------------------

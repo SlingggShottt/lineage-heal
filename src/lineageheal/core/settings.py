@@ -3,16 +3,24 @@
 This is the only module that reads configuration from the environment. Everything
 else receives a `Settings` object (or a value taken from one), which keeps secrets
 out of call sites and makes configuration easy to fake in tests.
+
+A variable exported in the shell wins over the same one in `.env` (D-105). The `.env` file and
+every relative path are taken from the repository root, not from the folder a command runs in,
+so the command line and Dagster (which `make dagster` starts in `dagster_home/`) always mean the
+same files.
 """
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from lineageheal.core.errors import ConfigurationError
+
+# The checkout, or /app in the container: src/lineageheal/core/ is three levels below it.
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class R2Credentials(BaseModel):
@@ -40,7 +48,7 @@ class Settings(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=REPO_ROOT / ".env",
         extra="ignore",  # .env also holds variables for services not built yet
         # .env.example ships blank values; treat them as unset rather than as "".
         env_ignore_empty=True,
@@ -55,9 +63,16 @@ class Settings(BaseSettings):
     raw_zone_backend: Literal["local", "r2"] = "local"
     raw_zone_dir: Path = Path(".data/raw")
 
-    # The DuckDB file the Investigator's data tools read, always read-only. It is the dev
-    # target's file by default; the benchmark points it at the sandbox it is replaying in.
-    warehouse_path: Path = Path(".data/dev.duckdb")
+    # Where dbt's dev and bench DuckDB files live (DBT_DATA_DIR in dbt/profiles.yml). Dagster
+    # passes it to dbt, so a demo that exports its own folder builds its own warehouse.
+    dbt_data_dir: Path = Path(".data")
+
+    # The DuckDB file the Investigator's data tools read, always read-only. By default the dev
+    # target's file in DBT_DATA_DIR, so the agents read the warehouse dbt built; the benchmark
+    # points it at the sandbox it is replaying in.
+    warehouse_path: Path = Field(
+        default_factory=lambda data: Path(data["dbt_data_dir"]) / "dev.duckdb"
+    )
 
     # Where the API reads runbooks from for the dashboard's runbooks screen. A folder that is
     # missing makes the list empty instead of failing, since the API host may not ship docs.
@@ -171,6 +186,15 @@ class Settings(BaseSettings):
             for login in self.approver_github_logins.split(",")
             if login.strip()
         )
+
+    @model_validator(mode="after")
+    def _anchor_relative_paths(self) -> Self:
+        """Make every relative path relative to the repository root rather than to the cwd."""
+        for name in type(self).model_fields:
+            value = getattr(self, name)
+            if isinstance(value, Path) and not value.is_absolute():
+                setattr(self, name, REPO_ROOT / value)
+        return self
 
     def require_database_url(self) -> str:
         """Return the database URL, or explain that it is not set.
