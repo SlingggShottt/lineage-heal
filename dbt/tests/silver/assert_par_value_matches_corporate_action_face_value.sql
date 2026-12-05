@@ -5,6 +5,12 @@
 -- match none, so this catches a silent unit change that no single-feed check can see.
 -- Splits are left out because par value moves, and distributions because their "face value"
 -- is a unit issue price.
+--
+-- NSE states an action's face value as it is when the file is fetched, not on the ex-date,
+-- while the master is a dated snapshot. A file fetched after a later split (as in a backfill)
+-- therefore carries the post-split face value: TDPOWERSYS's dividend of 5 August 2026 says Re 1
+-- after its split from Rs 2 on 24 August. Such an action is excused only when its face value is
+-- exactly the new face value of a later split of the same symbol (LH-122).
 select
     actions.ex_date,
     actions.symbol,
@@ -21,3 +27,11 @@ where
     actions.action_type in ('dividend', 'bonus', 'rights', 'buyback')
     and actions.face_value_inr is not null
     and securities.par_value_inr <> actions.face_value_inr
+    and not exists (
+        select 1
+        from {{ ref('slv_nse__corporate_actions') }} as splits
+        where splits.action_type = 'split'
+            and splits.symbol = actions.symbol
+            and splits.ex_date > actions.ex_date
+            and splits.split_new_face_value_inr = actions.face_value_inr
+    )
