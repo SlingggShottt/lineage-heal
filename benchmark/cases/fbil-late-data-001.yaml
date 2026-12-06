@@ -7,9 +7,7 @@ trade_date: 2024-05-14
 split: seed
 seed: 481
 injection:
-  type: stale_date
-  column: Date
-  value: 07/05/2024
+  type: withhold_file
 expected:
-  root_cause: raw.fbil.reference_rates.Date
+  root_cause: raw.fbil.reference_rates.*
   fix_location: outside_dbt

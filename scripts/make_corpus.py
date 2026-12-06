@@ -5,12 +5,12 @@ file, the NSE calendar seed and the fixed constants below, so regenerating gives
 and a change to the corpus is a reviewable diff of both this script and the YAML.
 
 The matrix is 7 cases for each feed and fault class, every feed in all five classes (105 in all).
-FBIL's late-data cases all carry an old date: it has no withheld-file cases until it has a
-calendar (LH-108), because without one the pipeline cannot see that fault, so no system could be
-right. For every feed and class, 2 cases are the seed split (retrieval may learn from them) and 5
+In every feed's late-data cases, four files never arrive and three arrive with an old date; FBIL
+gained its withheld files once its calendar let the pipeline see a missing one (LH-108, LH-132).
+For every feed and class, 2 cases are the seed split (retrieval may learn from them) and 5
 are the test split (the only ones scored, FR-BEN-07). Dates are spread over the range with a hash
 of the case id, never chosen by hand, and only dates on which the feed is expected to publish are
-used (FBIL has no calendar yet, so the weekdays without a rate are listed below, LH-108). A feed's
+used (FBIL's from its own calendar seed, LH-108). A feed's
 dates are spaced by how many cases it has, so adding a class to a feed moves the dates of its
 other cases: do that only while no benchmark result that must stay comparable has been recorded.
 """
@@ -175,7 +175,7 @@ FEEDS: dict[str, dict[str, Any]] = {
         "dataset": "reference_rates",
         "variants": _fbil_variants(),
         "stale": _fbil_stale,
-        "withhold": False,
+        "withhold": True,
         "calendar": "fbil",
     },
 }
@@ -205,7 +205,7 @@ def _fbil_buildable(day: date) -> bool:
 
 def _publishes(source: str, calendar: str | None, day: date, entries: list[Any]) -> bool:
     """Whether a feed is expected to have a file on `day`."""
-    if calendar == "fbil":  # no calendar seed yet (LH-108)
+    if calendar == "fbil":  # its seed, plus the history the runner needs before a case
         return _fbil_buildable(day)
     return bool(expectation(source, day, entries)[1])
 

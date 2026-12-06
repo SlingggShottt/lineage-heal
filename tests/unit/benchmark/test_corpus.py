@@ -66,13 +66,15 @@ def test_every_date_is_from_2024_and_clear_of_the_held_out_july_window(
     assert not [c.id for c in cases if JULY_2024[0] <= c.trade_date <= JULY_2024[1]]
 
 
-def test_late_data_withholds_files_only_where_a_missing_file_can_be_seen(
+def test_every_feed_has_withheld_files_and_stale_dates_among_its_late_data(
     cases: list[FaultCase],
 ) -> None:
     late = [c for c in cases if c.fault_class == "late_data"]
 
-    assert {c.source for c in late if c.injection.type == "withhold_file"} == {"amfi", "nse"}
-    assert {c.injection.type for c in late if c.source == "fbil"} == {"stale_date"}
+    for feed in ("amfi", "nse", "fbil"):
+        kinds = [c.injection.type for c in late if c.source == feed]
+        assert kinds.count("withhold_file") == 4, feed
+        assert kinds.count("stale_date") == 3, feed
 
 
 def test_the_same_corpus_is_what_the_generator_writes(
