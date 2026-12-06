@@ -1,3 +1,8 @@
+-- depends_on: {{ ref('seed_amfi_nav_splits') }}
+-- The scale checks on this model read the seed. dbt holds back the models downstream of a
+-- failed test only when they descend from every parent of the test, so the seed must be a
+-- parent of this model too, or a failed check would no longer stop the market summary.
+
 with
 
 -- Each scheme's NAV beside the one before it. The previous NAV is the scheme's last date with

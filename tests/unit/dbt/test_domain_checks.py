@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from conftest import BuildResult, FbilRates, Workspace
 
 PRICES_CHAIN = (
+    "seed_nse_price_splits",
     "brz_meta__raw_file_versions",
     "brz_nse__cm_bhavcopy",
     "brz_nse__corporate_actions",
@@ -23,11 +24,11 @@ PRICES_CHAIN = (
     "gld_equity_daily_prices",
 )
 NAV_CHAIN = (
-    "seed_amfi_nav_splits",
     "brz_meta__raw_file_versions",
     "brz_amfi__navall",
     "slv_amfi__nav",
     "gld_mf_nav_daily",
+    "seed_amfi_nav_splits",
 )
 SUMMARY_CHAIN = (*PRICES_CHAIN, *NAV_CHAIN[1:], "gld_market_daily_summary")
 
@@ -116,6 +117,52 @@ def test_prices_a_hundred_times_too_small_fail_too(workspace: Workspace) -> None
     assert result.failed() == {PRICE_SCALE}
 
 
+def test_a_whole_file_scaled_is_caught_against_the_instruments_own_close(
+    workspace: Workspace,
+) -> None:
+    """NSE's previous close agrees with the scaled close; yesterday's stored close does not."""
+    store_closes(workspace, [*steady(3), ("EQ", "10000.00", "10000.00")])
+
+    assert workspace.build(*PRICES_CHAIN).failed() == {PRICE_SCALE}
+
+
+def test_a_stale_previous_close_with_no_trade_the_day_before_is_not_judged(
+    workspace: Workspace,
+) -> None:
+    """A block deal's previous close is the last block deal's, years old (STEELXIND, LH-138)."""
+    store_closes(workspace, [*steady(3, "9.80"), ("BL", "9.52", "89.30")])
+
+    result = workspace.build(*PRICES_CHAIN)
+
+    assert result.success
+    assert result.statuses[PRICE_SCALE] == "pass"
+
+
+def etf_result(workspace: Workspace, symbol: str, close: str) -> BuildResult:
+    """An ETF steady at 790.01 until 2 February 2024, the date of HDFCSENSEX's real split."""
+    series = {date(2024, 1, 30) + timedelta(days=offset): "790.01" for offset in range(3)}
+    series[date(2024, 2, 2)] = close
+    workspace.store_prices({day: [(symbol, "EQ", value, value)] for day, value in series.items()})
+    workspace.store_actions(date(2024, 2, 2), ("ZZZ", "EQ", DIVIDEND))
+    return workspace.build(*PRICES_CHAIN)
+
+
+def test_a_split_listed_in_the_price_seed_is_not_a_change_of_scale(workspace: Workspace) -> None:
+    result = etf_result(workspace, "HDFCSENSEX", "78.90")
+
+    assert result.success
+    assert result.statuses[PRICE_SCALE] == "pass"
+    assert result.statuses[PRICE_BAND] == "pass"
+
+
+def test_the_same_fall_on_an_unlisted_etf_still_fails(workspace: Workspace) -> None:
+    assert etf_result(workspace, "HDFCNIFTY", "78.90").failed() == {PRICE_SCALE}
+
+
+def test_a_listed_etf_moving_by_another_ratio_still_fails(workspace: Workspace) -> None:
+    assert etf_result(workspace, "HDFCSENSEX", "7.89").failed() == {PRICE_SCALE}
+
+
 def test_a_move_beyond_the_price_band_only_warns(workspace: Workspace) -> None:
     store_closes(workspace, [*steady(3), ("EQ", "130.00", "100.00")])
 
@@ -193,6 +240,17 @@ def test_a_nav_a_hundred_times_too_large_fails_the_build(workspace: Workspace) -
 
     assert result.failed() == {NAV_SCALE}
     assert result.statuses["gld_mf_nav_daily"] == "success"  # built, then found wanting
+
+
+def test_a_nav_a_hundred_times_too_large_stops_the_summary(workspace: Workspace) -> None:
+    """The splits seed is a parent of the check, so it must be one of gold's too (LH-138)."""
+    workspace.store_navs(nav_history("1000.0000"))
+    store_closes(workspace, steady(4))
+
+    result = workspace.build(*SUMMARY_CHAIN)
+
+    assert result.failed() == {NAV_SCALE}
+    assert result.statuses["gld_market_daily_summary"] == "skipped"
 
 
 def test_a_nav_that_collapses_to_a_small_positive_value_fails_the_build(

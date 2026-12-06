@@ -136,3 +136,55 @@ seeds:
         description: The date the row was observed.
         data_tests:
           - not_null
+
+  - name: seed_nse_price_splits
+    description: >
+      Unit splits seen in NSE's own price history that its corporate actions do not list:
+      ETFs, which split by a power of ten, and SME stocks. On these days an instrument's close
+      was its previous close divided by about `split_ratio` and stayed there. Every row is
+      `observed`, found by `scripts/observe_price_splits.py` as a scale-sized move with no
+      corporate action, measured against the instrument's own close on the previous trading
+      date, whose new level held on the next one. `unexplained_price_move` excuses exactly
+      these instrument and day pairs while the move still matches the ratio, so a unit fault
+      injected on another instrument or day is still caught (LH-138). It is not edited by hand.
+    config:
+      column_types:
+        symbol: varchar
+        series: varchar
+        price_date: date
+        split_ratio: decimal(18, 6)
+        source: varchar
+        recorded_on: date
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [symbol, series, price_date]
+    columns:
+      - name: symbol
+        description: NSE symbol on the day of the split, as the bhavcopy gives it.
+        data_tests:
+          - not_null
+      - name: series
+        description: NSE series, such as EQ for an ETF or SM and ST for SME stocks.
+        data_tests:
+          - not_null
+      - name: price_date
+        description: The first trading date at the new price level.
+        data_tests:
+          - not_null
+      - name: split_ratio
+        description: The previous close divided by the close, as observed.
+        data_tests:
+          - not_null
+          - non_negative
+      - name: source
+        description: Always `observed`; NSE's corporate actions do not list these.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [observed]
+      - name: recorded_on
+        description: The date the row was observed.
+        data_tests:
+          - not_null

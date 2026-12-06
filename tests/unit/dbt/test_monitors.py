@@ -245,7 +245,7 @@ def test_a_bad_report_stops_the_gold_table_that_reads_it(workspace: Workspace) -
     reports[days[-1]] = dict.fromkeys(range(8), "20.0000")
     workspace.store_navs(reports)
 
-    result = workspace.build(*NAV_CHAIN, "gld_mf_nav_daily")
+    result = workspace.build(*NAV_CHAIN, "seed_amfi_nav_splits", "gld_mf_nav_daily")
 
     assert monitor_statuses(result)["volume_anomaly"] == "fail"
     assert result.statuses["gld_mf_nav_daily"] == "skipped"
