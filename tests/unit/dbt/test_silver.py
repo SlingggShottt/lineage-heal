@@ -114,6 +114,16 @@ def test_plan_and_option_text_maps_to_a_small_vocabulary_and_unclear_values_stay
     ]
 
 
+def test_a_scheme_without_a_published_nav_has_no_silver_row(workspace: Workspace) -> None:
+    workspace.store_amfi(AMFI_REPORT.replace(b";21.86;", b";N.A.;"))
+
+    result = workspace.build(*AMFI_CHAIN)
+
+    assert result.success
+    assert result.query("select count(*) from silver.slv_amfi__nav") == [(9,)]
+    assert result.query("select * from silver.slv_amfi__nav where scheme_code = 148921") == []
+
+
 # --- version selection -------------------------------------------------------------------
 
 

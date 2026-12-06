@@ -39,6 +39,8 @@ conformed as (
         _file_version,
         _source_file,
     from latest
+    -- A scheme AMFI says has no NAV that day gets no row, as if it were absent from the report.
+    where not nav_not_available
 )
 
 select * from conformed

@@ -34,6 +34,9 @@ typed as (
         nullif(nullif(trim("ISIN Div Payout/ISIN Growth"), ''), '-') as isin_div_payout_or_growth,
         nullif(nullif(trim("ISIN Div Reinvestment"), ''), '-') as isin_div_reinvestment,
         try_cast(trim("Net Asset Value") as decimal(18, 4)) as nav_inr,
+        -- AMFI writes exactly `N.A.` when it has no NAV for a scheme that day; that is a
+        -- statement, not a lost value, so the null test skips it while a blank still fails.
+        coalesce(trim("Net Asset Value") = 'N.A.', false) as nav_not_available,
         try_strptime(trim("Date"), '%d-%b-%Y')::date as nav_date,
         trade_date::date as _trade_date,
         filename as _source_file,
