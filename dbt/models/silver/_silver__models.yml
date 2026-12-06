@@ -417,8 +417,8 @@ models:
       (FR-ING-07). "Expected" comes from the feed's calendar seed (NSE's for the bhavcopy, FBIL's
       bank holidays for the rates) and the weekday rule, never from the files, so a missing file
       cannot make itself unexpected. The reference date is the `as_of_date`
-      variable when the run supplies one, otherwise the newest date any feed has; the clock is
-      never read. NSE corporate actions are not judged, because the loader stores nothing for a
+      variable when the run supplies one, otherwise the newest date any judged feed has (not
+      the security master or corporate actions, D-107); the clock is never read. NSE corporate actions are not judged, because the loader stores nothing for a
       day with no actions, and the security master has no history to judge.
     data_tests:
       - unique_combination:

@@ -216,3 +216,20 @@ def test_fbil_follows_its_own_holidays_not_nses(workspace: Workspace) -> None:
         "where calendar_date = date '2026-08-26' order by source"
     )
     assert expectations == [("fbil", "holiday"), ("nse", "weekday")]
+
+
+def test_a_later_security_master_or_corporate_action_does_not_extend_judging(
+    workspace: Workspace,
+) -> None:
+    """A scenario may hold a master from a later date (D-107); it must not make days missing."""
+    store_nse_days(workspace, [date(2026, 10, 5), date(2026, 10, 6)])
+    workspace.store_security_master(b"Symbol,Series\nS0,EQ\n")  # dated 16 October
+    workspace.store_actions(
+        date(2026, 10, 23),
+        ("S0", "EQ", "Dividend - Rs 2 Per Share"),
+    )
+
+    result = workspace.build(*CHAIN)
+
+    assert check_status(result) == "pass"
+    assert missing(result) == []

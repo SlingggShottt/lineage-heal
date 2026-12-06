@@ -389,3 +389,55 @@ def test_without_a_verifier_a_patch_is_stored_unverified(tmp_path: Path) -> None
     run.run([amfi_case()], {"run_id": "run1"})
 
     assert store.load("amfi-nulls-001", "patcher").diagnosis.sandbox_passed is None  # type: ignore[union-attr]
+
+
+def store_master(store: LocalObjectStore, day: date) -> None:
+    RawZone(store).put_if_absent(
+        source="nse",
+        dataset="security_master",
+        trade_date=day,
+        filename="NSE_CM_security.csv.gz",
+        content=f"master {day}".encode(),
+    )
+
+
+def masters_in(scenario: Scenario) -> list[str]:
+    folder = scenario.raw_zone / "raw/source=nse/dataset=security_master"
+    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+
+
+@pytest.mark.parametrize(
+    ("stored", "copied"),
+    [
+        (
+            (FAULT_DAY - timedelta(days=3), FAULT_DAY + timedelta(days=5)),
+            FAULT_DAY - timedelta(days=3),
+        ),
+        (
+            (FAULT_DAY + timedelta(days=400), FAULT_DAY + timedelta(days=500)),
+            FAULT_DAY + timedelta(days=400),
+        ),
+    ],
+    ids=["the newest on or before the fault", "else the earliest after it"],
+)
+def test_the_scenario_gets_one_security_master(
+    tmp_path: Path, stored: tuple[date, ...], copied: date
+) -> None:
+    source = seed_source(tmp_path / "s")
+    for day in stored:
+        store_master(source, day)
+    builder = ScenarioBuilder(source, tmp_path, tmp_path / "scratch", dbt_build=no_dbt)
+    (tmp_path / "scratch").mkdir()
+
+    scenario = builder.build(amfi_case())
+
+    assert masters_in(scenario) == [f"trade_date={copied}"]
+
+
+def test_without_any_security_master_the_scenario_has_none(tmp_path: Path) -> None:
+    builder = ScenarioBuilder(
+        seed_source(tmp_path / "s"), tmp_path, tmp_path / "scratch", dbt_build=no_dbt
+    )
+    (tmp_path / "scratch").mkdir()
+
+    assert masters_in(builder.build(amfi_case())) == []
