@@ -114,6 +114,26 @@ def test_when_every_provider_fails_the_last_error_surfaces() -> None:
         client(primary, secondary).complete(REQUEST)
 
 
+def test_a_call_no_provider_answered_is_counted_as_unanswered() -> None:
+    """A spent quota or an outage must be told apart from a wrong answer (LH-144)."""
+    limited = client(FakeProvider("groq", [RateLimitedError("tokens per day")] * 3))
+
+    with pytest.raises(RateLimitedError):
+        limited.complete(REQUEST)
+
+    assert (limited.usage.calls, limited.usage.unanswered) == (0, 1)
+
+
+def test_a_rejected_request_or_an_answer_is_not_unanswered() -> None:
+    rejected = client(FakeProvider("gemini", [BadRequestError("invalid key")]))
+    with pytest.raises(BadRequestError):
+        rejected.complete(REQUEST)
+    answered = client(FakeProvider("gemini", [ServerError("503"), "ok"]))
+    answered.complete(REQUEST)
+
+    assert (rejected.usage.unanswered, answered.usage.unanswered) == (0, 0)
+
+
 def test_a_rejected_request_is_not_retried_or_sent_elsewhere() -> None:
     primary = FakeProvider("gemini", [BadRequestError("invalid key")])
     secondary = FakeProvider("groq", ["unused"])

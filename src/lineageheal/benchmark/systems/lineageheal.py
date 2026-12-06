@@ -28,6 +28,7 @@ from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.agents.wiring import REPO_ROOT, Detection, build_investigator, detect_run
 from lineageheal.benchmark.knowledge import BENCH_NAMESPACE
 from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario
+from lineageheal.core.errors import ProviderOutageError
 from lineageheal.core.settings import Settings
 from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.lineage.service import LineageService
@@ -65,7 +66,21 @@ class LineageHealSystem:
         self._embedder = embedder
 
     def diagnose(self, scenario: Scenario) -> Diagnosis:
-        """Run detection and investigation on the scenario and return the ranked conclusion."""
+        """Run detection and investigation on the scenario and return the ranked conclusion.
+
+        Raises:
+            ProviderOutageError: No provider answered one of the calls. The agents carry on
+                without the answer (rules, a partial search), which would score a spent quota
+                as a wrong diagnosis, so the fault is left for a resumed run instead.
+        """
+        unanswered = self._client.usage.unanswered
+        diagnosis = self._diagnose(scenario)
+        missed = self._client.usage.unanswered - unanswered
+        if missed:
+            raise ProviderOutageError(f"no model provider answered {missed} call(s)")
+        return diagnosis
+
+    def _diagnose(self, scenario: Scenario) -> Diagnosis:
         started = time.perf_counter()
         before = (
             self._client.usage.calls,

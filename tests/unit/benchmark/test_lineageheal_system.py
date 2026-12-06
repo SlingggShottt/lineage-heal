@@ -19,7 +19,7 @@ from lineageheal.benchmark.models import Scenario
 from lineageheal.benchmark.scenario import ScenarioBuilder
 from lineageheal.benchmark.spec import FaultCase
 from lineageheal.benchmark.systems.lineageheal import LineageHealSystem, rank
-from lineageheal.core.errors import BenchmarkError
+from lineageheal.core.errors import BenchmarkError, ProviderOutageError
 from lineageheal.core.settings import Settings
 from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
 from lineageheal.ingestion.object_stores import LocalObjectStore
@@ -27,7 +27,7 @@ from lineageheal.ingestion.raw_zone import RawZone
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.fake import FakeProvider
 from lineageheal.llm.limiter import TokenBucket
-from lineageheal.llm.types import LLMError
+from lineageheal.llm.types import LLMError, RateLimitedError
 from lineageheal.orchestration.run_artifacts import SUMMARY_FILE, run_prefix
 from lineageheal.rag.embeddings import HashingEmbedder
 from lineageheal.rag.incidents import INCIDENT_SOURCE, IncidentIndexer, symptom_lines
@@ -294,6 +294,20 @@ def test_a_second_fault_is_costed_from_its_own_usage_only(tmp_path: Path) -> Non
     result = system.diagnose(scenario(tmp_path))
 
     assert (result.llm_calls, result.input_tokens) == (0, 0)
+
+
+def test_a_fault_on_which_no_provider_answered_is_left_for_a_resumed_run(tmp_path: Path) -> None:
+    """The agents carry on without the model, which would score a spent quota as a miss (LH-144)."""
+    template = tmp_path / "template.db"
+    upgrade_database(f"sqlite+pysqlite:///{template}")
+    provider = FakeProvider("groq", [RateLimitedError("tokens per day")] * 30)
+    client = LLMClient(
+        [Endpoint(provider, TokenBucket(6000, capacity=100))], attempts=1, sleep=lambda _: None
+    )
+    system = LineageHealSystem(Settings(_env_file=None), client, template, HashingEmbedder())
+
+    with pytest.raises(ProviderOutageError):
+        system.diagnose(scenario(tmp_path))
 
 
 # -- ranking ---------------------------------------------------------------------------------

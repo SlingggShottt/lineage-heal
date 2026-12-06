@@ -42,11 +42,16 @@ _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
 
 @dataclass(slots=True)
 class Usage:
-    """What a client has used so far: successful calls and the tokens they were billed for."""
+    """What a client has used so far: successful calls and the tokens they were billed for.
+
+    `unanswered` counts calls that no provider answered because every one was rate-limited or
+    failing, the sign of a spent quota or an outage rather than of a bad request (LH-144).
+    """
 
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    unanswered: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +156,8 @@ class LLMClient:
                 fell_back=position > 0,
             )
             return completion
+        if last is None or isinstance(last, (RateLimitedError, ServerError)):
+            self.usage.unanswered += 1
         raise last or LLMError("no provider answered")
 
     def complete_structured[T: BaseModel](

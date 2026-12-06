@@ -50,6 +50,15 @@ class BenchmarkError(LineageHealError):
     """A fault could not be injected or a benchmark step could not run."""
 
 
+class ProviderOutageError(BenchmarkError):
+    """No model provider answered a call while a system worked on a fault (LH-144).
+
+    A quota or an outage is the benchmark's problem, not the system's, so the runner stores no
+    result for the fault and stops; the same run id resumes with that fault once a provider
+    answers again.
+    """
+
+
 class KnowledgeError(LineageHealError):
     """A runbook could not be read, or the knowledge index could not be built or searched."""
 

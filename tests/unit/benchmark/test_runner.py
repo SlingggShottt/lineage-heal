@@ -11,7 +11,7 @@ from lineageheal.benchmark.results import ResultStore
 from lineageheal.benchmark.runner import BenchmarkRunner, NoneSystem
 from lineageheal.benchmark.scenario import ScenarioBuilder
 from lineageheal.benchmark.spec import FaultCase
-from lineageheal.core.errors import BenchmarkError
+from lineageheal.core.errors import BenchmarkError, ProviderOutageError
 from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.ingestion.raw_zone import RawZone
 
@@ -120,6 +120,30 @@ def test_every_system_sees_the_same_scenario_with_the_fault_injected(tmp_path: P
     assert first.seen[0] is second.seen[0]
     assert first.damaged[0] != REPORT + b"\r\n# day 0"
     assert [r.system for r in store.load_all()] == ["recorder", "second"]
+
+
+class OutOfQuota(Recorder):
+    """A system whose model provider stops answering on its second fault."""
+
+    name = "out-of-quota"
+
+    def diagnose(self, scenario: Any) -> Diagnosis:
+        if self.seen:
+            raise ProviderOutageError("no model provider answered 1 call(s)")
+        return super().diagnose(scenario)
+
+
+def test_a_provider_outage_stops_the_run_and_stores_nothing_for_that_fault(
+    tmp_path: Path,
+) -> None:
+    """The fault is retried when the run resumes, instead of being scored as a miss (LH-144)."""
+    run, store = runner(tmp_path, [OutOfQuota()])
+
+    with pytest.raises(ProviderOutageError):
+        run.run([amfi_case(), amfi_case("amfi-nulls-002")], {"run_id": "run1"})
+
+    assert store.done("amfi-nulls-001", "out-of-quota")
+    assert not store.done("amfi-nulls-002", "out-of-quota")
 
 
 def test_the_source_raw_zone_is_never_changed(tmp_path: Path) -> None:
