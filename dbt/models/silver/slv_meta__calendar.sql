@@ -35,13 +35,18 @@ first_stored as (
 ),
 
 -- Judging ends at the date the run says it expects data for. Without one, the newest date any
--- feed has is the best available end, and never the wall clock, so a replay gives the same
--- answer on any day (as in fresh_within).
+-- judged feed has is the best available end, and never the wall clock, so a replay gives the
+-- same answer on any day (as in fresh_within). Only judged feeds count: a security master is a
+-- snapshot that a benchmark scenario may take from a later date (D-107), and an announced
+-- corporate action is filed by its ex-date, so either could otherwise push the end forward and
+-- make every day in between look missing.
 horizon as (
     {% if var('as_of_date', none) is not none -%}
     select cast('{{ var("as_of_date") }}' as date) as last_date
     {%- else -%}
-    select max(trade_date) as last_date from stored
+    select max(stored.trade_date) as last_date
+    from stored
+    inner join feeds using (source, dataset)
     {%- endif %}
 ),
 

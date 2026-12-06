@@ -49,7 +49,13 @@ FEEDS: tuple[tuple[str, str], ...] = (
     ("nse", "corporate_actions"),
     ("fbil", "reference_rates"),
 )
-REFERENCE = ("nse", "security_master")  # one file, no history: the newest on or before the date
+# One file, no history: the newest on or before the date, or else the earliest after it. NSE serves
+# only today's master and capture started in July 2026, so a fault in 2024 has none of its own;
+# without one the bronze model fails in every such scenario and each system would read that
+# error before the fault. A later master conforms most symbols and silver flags the rest, as in
+# the live pipeline (LH-133).
+REFERENCE = ("nse", "security_master")
+REFERENCE_LOOKAHEAD_DAYS = 1200  # the corpus starts in January 2024
 
 DbtBuild = Callable[[Path, Path, Path, Path, float], tuple[int, str]]
 """Runs `dbt build`: (project, data, raw zone, target, timeout) to (exit code, log tail)."""
@@ -205,7 +211,9 @@ class ScenarioBuilder:
         self, zone: RawZone, target: RawZone, stager: Callable[[str], None], day: date
     ) -> None:
         source, dataset = REFERENCE
-        found = _history(zone, source, dataset, day, count=1)
+        found = _history(zone, source, dataset, day, count=1) or _first_after(
+            zone, source, dataset, day
+        )
         if not found:
             return  # silver flags unmatched symbols rather than dropping rows (see the risks)
         self._copy(zone, target, stager, source, dataset, found[0])
@@ -224,6 +232,15 @@ def _history(
                 break
         day -= timedelta(days=1)
     return sorted(found)
+
+
+def _first_after(zone: RawZone, source: str, dataset: str, day: date) -> list[date]:
+    """The first date after `day` that has a stored file, within the lookahead, as a list."""
+    for offset in range(1, REFERENCE_LOOKAHEAD_DAYS + 1):
+        later = day + timedelta(days=offset)
+        if zone.stored_keys(source=source, dataset=dataset, trade_date=later):
+            return [later]
+    return []
 
 
 def _stager(store: ObjectStore) -> Callable[[str], None]:
