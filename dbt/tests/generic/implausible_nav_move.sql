@@ -10,10 +10,16 @@
     count watch for those). A move over a gap of several days is judged as it stands: the
     thresholds are far wider than a long weekend can explain.
 
-    Arguments: the largest normal rise and fall in percent (both positive numbers), and how
-    many of the latest dates to judge (default 3).
+    A fund may split its units, which divides the NAV by the split's ratio on one day; AMFI
+    publishes no list of these. `splits`, when given, is a relation of observed splits
+    (scheme_code, nav_date, split_ratio = NAV before / NAV after), and a listed move is excused
+    only while its size is within 20% of the ratio, so an unrelated fault on the same scheme and
+    day still fails (LH-134).
+
+    Arguments: the largest normal rise and fall in percent (both positive numbers), how many of
+    the latest dates to judge (default 3), and the observed splits (optional).
 #}
-{% test implausible_nav_move(model, rise_pct, fall_pct, detection_days=3) %}
+{% test implausible_nav_move(model, rise_pct, fall_pct, detection_days=3, splits=none) %}
 
 with recent as (
     select
@@ -35,5 +41,15 @@ where
     recency <= {{ detection_days }}
     and nav_inr > 0
     and (nav_change_pct > {{ rise_pct }} or nav_change_pct < -{{ fall_pct }})
+    {%- if splits is not none %}
+    and not exists (
+        select 1
+        from {{ splits }} as splits
+        where splits.scheme_code = recent.scheme_code
+            and splits.nav_date = recent.nav_date
+            and recent.prev_nav_inr / recent.nav_inr between splits.split_ratio * 0.8
+                and splits.split_ratio * 1.2
+    )
+    {%- endif %}
 
 {% endtest %}
