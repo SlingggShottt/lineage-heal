@@ -17,6 +17,8 @@ from lineageheal.benchmark.knowledge import build_index
 from lineageheal.benchmark.loader import load_cases
 from lineageheal.benchmark.metrics import compute_metrics
 from lineageheal.benchmark.models import System
+from lineageheal.benchmark.paper import load_report
+from lineageheal.benchmark.paper import write as write_paper_results
 from lineageheal.benchmark.provenance import build_manifest
 from lineageheal.benchmark.publish import publish_run
 from lineageheal.benchmark.report import build_report, render_markdown, write_report
@@ -38,6 +40,7 @@ from lineageheal.store.database import create_db_engine
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CASES = REPO_ROOT / "benchmark" / "cases"
 DEFAULT_HELDOUT = REPO_ROOT / "benchmark" / "heldout"
+DEFAULT_PAPER_RESULTS = REPO_ROOT / "paper" / "results"
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,30 @@ def publish(
         f"{'published' if created else 'replaced'} {published.run_id}: "
         f"{len(published.systems)} systems, {published.test_cases} test faults"
     )
+
+
+@bench_app.command("paper")
+def paper(
+    run_id: Annotated[str, typer.Option(help="The scored run to write into the paper.")],
+    out: Annotated[
+        Path, typer.Option("--out", help="Folder the paper reads its results from.")
+    ] = DEFAULT_PAPER_RESULTS,
+) -> None:
+    """Write the paper's results tables and abstract sentence from a run's `report.json`.
+
+    The run must be scored first (`bench report`); earlier fragments in the folder are replaced.
+    """
+    settings = get_settings()
+    try:
+        report = load_report(
+            ResultStore(settings.bench_dir / "results", run_id).root / "report.json"
+        )
+        written = write_paper_results(report, out)
+    except LineageHealError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for path in written:
+        typer.echo(f"written: {path}")
 
 
 @bench_app.command("run")
