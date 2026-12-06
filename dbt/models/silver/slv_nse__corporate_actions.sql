@@ -6,13 +6,52 @@ latest as (
     select * from {{ latest_version_rows(ref('brz_nse__corporate_actions'), 'nse', 'corporate_actions') }}
 ),
 
+-- NSE can list one action twice with different date fields (Norben Tea's EGM on 23 December
+-- 2024: once with a record date, once with book-closure dates). They are one action, so they
+-- become one row carrying every date given; max() picks the non-null value of each.
+merged as (
+    select
+        ex_date,
+        symbol,
+        series,
+        subject,
+        max(isin) as isin,
+        max(company_name) as company_name,
+        max(face_value_inr) as face_value_inr,
+        max(record_date) as record_date,
+        max(book_closure_start_date) as book_closure_start_date,
+        max(book_closure_end_date) as book_closure_end_date,
+        max(no_delivery_start_date) as no_delivery_start_date,
+        max(no_delivery_end_date) as no_delivery_end_date,
+        max(_file_version) as _file_version,
+        max(_source_file) as _source_file,
+    from latest
+    group by ex_date, symbol, series, subject
+),
+
 -- The same wording is spelled many ways ("Rs 5", "Re. 5", "Rs5", "Per Sh"), sometimes with
 -- stray double spaces. Matching uses a lower-cased, whitespace-collapsed copy.
+collapsed as (
+    select
+        *,
+        lower(regexp_replace(trim(subject), '\s+', ' ', 'g')) as _collapsed
+    from merged
+),
+
+-- Rarer spellings put the amount elsewhere: "Rs - 26" and "Rs -10" (COLPAL, 22 May 2024),
+-- "Rs Per 0.50 Share" (AGIIL, 19 March 2025) and "1 Rs Per Share" (PRIMESECU, 20 June 2024).
+-- Each is rewritten as "rs <amount>", so the extractors below need only one form.
 described as (
     select
         *,
-        lower(regexp_replace(trim(subject), '\s+', ' ', 'g')) as _text
-    from latest
+        regexp_replace(
+            regexp_replace(
+                regexp_replace(_collapsed, '\b(r[se])\.? ?- ?(\d)', '\1 \2', 'g'),
+                '\b(r[se])\.? per (\d+(?:\.\d+)?)', '\1 \2 per', 'g'
+            ),
+            '(\d+(?:\.\d+)?) (r[se])\b', '\2 \1', 'g'
+        ) as _text
+    from collapsed
 ),
 
 classified as (

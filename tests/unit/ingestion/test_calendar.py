@@ -502,14 +502,17 @@ def test_the_committed_fbil_seed_is_in_the_form_the_tool_writes(tmp_path: Path) 
     assert (tmp_path / "again.csv").read_bytes() == FBIL_SEED.read_bytes()
 
 
-def test_the_committed_fbil_seed_holds_the_57_observed_weekday_bank_holidays() -> None:
-    """The days missing from the RBI archive's range download of 29 November 2026 (D-93)."""
+def test_the_committed_fbil_seed_holds_only_observed_weekday_bank_holidays() -> None:
+    """The 57 days missing from the range download of 29 November 2026 (D-93), then later ones."""
     entries = read_seed(FBIL_SEED)
+    from_download = [e for e in entries if e.recorded_on == date(2026, 11, 29)]
 
-    assert len(entries) == 57
-    assert {(e.status, e.source) for e in entries} == {(DayStatus.CLOSED, EntrySource.OBSERVED)}
-    assert [e.calendar_date for e in entries if e.calendar_date.weekday() >= 5] == []
-    assert (entries[0].calendar_date, entries[-1].calendar_date) == (
+    assert len(from_download) == 57
+    assert (from_download[0].calendar_date, from_download[-1].calendar_date) == (
         date(2024, 1, 22),
         date(2026, 10, 20),
     )
+    later = [e.calendar_date for e in entries if e.recorded_on != date(2026, 11, 29)]
+    assert later == [date(2026, 11, 10), date(2026, 11, 24)]
+    assert {(e.status, e.source) for e in entries} == {(DayStatus.CLOSED, EntrySource.OBSERVED)}
+    assert [e.calendar_date for e in entries if e.calendar_date.weekday() >= 5] == []

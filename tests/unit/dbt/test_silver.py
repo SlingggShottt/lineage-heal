@@ -428,6 +428,39 @@ PARSER_CASES = [
         None,
         None,
     ),  # not a ratio issue
+    # Rarer spellings found in the backfill from January 2024 (LH-088).
+    (
+        "Special Dividend Rs -10 Per Share/Interim Dividend Rs - 26 Per Share",
+        "dividend",
+        "36",
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),
+    ("Interim Dividend - Rs Per 0.50 Share", "dividend", "0.5", None, None, None, None, None),
+    (
+        "Annual General Meeting /Dividend - 1 Rs Per Share",
+        "dividend",
+        "1",
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),
+    # NSE left the amount out; nothing to parse, so the amount stays empty and nothing fails.
+    (
+        "Annual General Meeting/Dividend - Rs  Per Sh/",
+        "dividend",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),
 ]
 
 
@@ -495,7 +528,7 @@ def test_unrecognised_wording_in_a_recent_action_still_warns(workspace: Workspac
 @pytest.mark.parametrize(
     "subject",
     [
-        pytest.param("Dividend - Per Share", id="a dividend without an amount"),
+        pytest.param("Dividend - INR 5 Per Share", id="a dividend amount in an unknown form"),
         pytest.param(
             "Face Value Split (Sub-Division) - From Rs 10/- Per Share",
             id="a split without its new value",
@@ -528,6 +561,46 @@ def test_the_same_actions_in_a_different_order_change_nothing(workspace: Workspa
     assert result.failed() == set()
     assert result.query("select count(*) from silver.slv_nse__corporate_actions") == [(4,)]
     assert result.query("select count(*) from bronze.brz_nse__corporate_actions") == [(8,)]
+
+
+def test_one_action_listed_twice_with_different_dates_becomes_one_row(
+    workspace: Workspace,
+) -> None:
+    """Norben Tea's EGM of 23 December 2024 came with a record date and again without (LH-088)."""
+    egm = "Extra Ordinary General Meeting"
+    workspace.store_corporate_actions(
+        actions_json(
+            [
+                action("NORBTEAEXP", egm),
+                action(
+                    "NORBTEAEXP",
+                    egm,
+                    recDate="-",
+                    bcStartDate="17-Oct-2026",
+                    bcEndDate="23-Oct-2026",
+                ),
+            ]
+        )
+    )
+
+    result = workspace.build(*ACTIONS_CHAIN)
+
+    assert result.success
+    assert result.query("select count(*) from bronze.brz_nse__corporate_actions") == [(2,)]
+    assert result.query(
+        "select record_date, book_closure_start_date, book_closure_end_date "
+        "from silver.slv_nse__corporate_actions"
+    ) == [(date(2026, 10, 16), date(2026, 10, 17), date(2026, 10, 23))]
+
+
+def test_an_action_repeated_exactly_still_fails_bronze(workspace: Workspace) -> None:
+    dividend = action("HINDCOMPOS", "Special Dividend - Rs 21 Per Share")
+    workspace.store_corporate_actions(actions_json([dividend, dividend]))
+
+    result = workspace.build(*ACTIONS_CHAIN)
+
+    assert "brz_nse__corporate_actions_one_row_per_action" in result.failed()
+    assert result.statuses["slv_nse__corporate_actions"] == "skipped"
 
 
 # --- the paise-versus-rupees cross-feed check ---------------------------------------------
