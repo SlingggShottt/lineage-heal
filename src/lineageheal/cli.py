@@ -23,6 +23,7 @@ from lineageheal.agents.wiring import (
     Detection,
     build_fixing,
     build_investigator,
+    build_learner,
     detect_run,
 )
 from lineageheal.benchmark.cli import bench_app
@@ -574,7 +575,8 @@ def heal(
     drafted suggestion. It calls a real model (a Gemini or Groq key in `.env`), a handful of
     free-tier requests per incident. With `--publish` a verified patch becomes a pull request
     and a suggestion a GitHub issue (needs the GITHUB_* settings); nothing is ever merged.
-    Incidents already fixed or decided are left alone.
+    Incidents already fixed or decided are left alone. Before any of this, incidents an approver
+    has decided are added to the knowledge index, as `lineageheal learn` does.
     """
     with _exit_on_project_errors():
         settings = get_settings()
@@ -585,6 +587,7 @@ def heal(
         store = open_store(settings)
         client = build_client(settings)
         engine = create_db_engine(settings.require_database_url())
+        embedder = build_embedder(settings)  # loads its model only when something is embedded
         try:
             holder: list[Detection] = []
 
@@ -605,16 +608,19 @@ def heal(
                 incidents=IncidentRepository(engine),
                 investigations=InvestigationRepository(engine),
                 make_investigator=lambda: build_investigator(
-                    settings, engine, store, holder[0], client
+                    settings, engine, store, holder[0], client, embedder=embedder
                 ),
                 now=lambda: datetime.now(UTC),
                 make_fixing=lambda: build_fixing(
                     settings, engine, holder[0], client, publish=publish
                 ),
+                learn=build_learner(engine, embedder).learn,
             )
             report = run_heal_report(deps, run_id, only_incident=incident)
         finally:
             engine.dispose()
+    if report.learned is not None and report.learned.changed:
+        typer.echo(f"learned from {report.learned.changed} decided incidents")
     outcomes = report.outcomes
     if not outcomes:
         typer.echo("no incidents to investigate")
@@ -763,6 +769,31 @@ def index_knowledge(
     for slug in report.removed:
         typer.echo(f"removed   {slug}")
     typer.echo(f"{namespace}: {documents} documents, {chunks} chunks")
+
+
+@app.command("learn")
+def learn() -> None:
+    """Add every incident an approver has decided to the knowledge index (FR-REV-04).
+
+    `heal` does this before each run, so this command is only needed to make a decision
+    searchable sooner, by `lineageheal search` say. An approval is indexed with its diagnosis,
+    a rejection with its reason too; the dashboard's sample incidents are left out. Safe to run
+    again: an incident already indexed as it stands is skipped before anything is embedded.
+    Needs DATABASE_URL.
+    """
+    with _exit_on_project_errors():
+        settings = get_settings()
+        engine = create_db_engine(settings.require_database_url())
+        try:
+            report = build_learner(engine, build_embedder(settings)).learn()
+        finally:
+            engine.dispose()
+    for slug, outcome in report.outcomes.items():
+        typer.echo(f"{outcome.value:9} {slug}")
+    for slug, reason in report.skipped.items():
+        typer.echo(f"skipped   {slug}: {reason}")
+    if not report.outcomes and not report.skipped:
+        typer.echo("no decided incidents")
 
 
 @app.command("search")

@@ -19,6 +19,7 @@ from lineageheal.agents.detector.detect import DetectedIncident, Detector
 from lineageheal.agents.fixer import Fixer, PatchLimits, Sandbox, Suggester
 from lineageheal.agents.graph import FixDependencies
 from lineageheal.agents.investigator import Budget, Investigator
+from lineageheal.agents.learning import Learner
 from lineageheal.agents.tools import ToolContext, build_registry
 from lineageheal.agents.tools.data_access import RawFileReader, Warehouse
 from lineageheal.core.settings import Settings
@@ -30,6 +31,7 @@ from lineageheal.lineage.service import LineageService
 from lineageheal.llm.client import LLMClient
 from lineageheal.orchestration.run_artifacts import load_manifest, load_run_summary, run_prefix
 from lineageheal.rag.embeddings import Embedder, build_embedder
+from lineageheal.rag.incidents import IncidentIndexer
 from lineageheal.rag.indexer import LIVE_NAMESPACE
 from lineageheal.rag.retriever import Retriever
 from lineageheal.store.fixes import FixRepository
@@ -37,6 +39,7 @@ from lineageheal.store.incidents import IncidentRepository
 from lineageheal.store.ingestion_log import IngestionLogRepository
 from lineageheal.store.knowledge import KnowledgeRepository
 from lineageheal.store.lineage import LineageRepository
+from lineageheal.store.reviews import ReviewRepository
 from lineageheal.store.runs import RunRepository
 from lineageheal.vcs.factory import build_github_client
 
@@ -119,6 +122,11 @@ def build_investigator(
     return Investigator(
         client, build_registry(context), lineage, budget=Budget.from_settings(settings)
     )
+
+
+def build_learner(engine: Engine, embedder: Embedder) -> Learner:
+    """A learner that indexes decided incidents into the live knowledge index."""
+    return Learner(ReviewRepository(engine), IncidentIndexer(KnowledgeRepository(engine), embedder))
 
 
 def build_fixing(

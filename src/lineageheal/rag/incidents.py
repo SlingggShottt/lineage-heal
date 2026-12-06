@@ -3,16 +3,19 @@
 An incident document says what the failing checks looked like and what the confirmed root cause
 and fix turned out to be, because a new failure is described by its symptoms and the useful
 answer is the cause that was found last time. One incident is one chunk: it is short, and split
-up its symptoms would be separated from the answer. The live system will add decided incidents
-here from reviews (LH-097); the benchmark adds the seed split's faults the same way, which is
-the only way a benchmark run may learn from an incident (FR-BEN-07).
+up its symptoms would be separated from the answer. The live system adds incidents an approver
+has decided, with the decision (`agents.learning`, FR-REV-04); the benchmark adds the seed
+split's faults the same way, which is the only way a benchmark run may learn from an incident
+(FR-BEN-07).
 """
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from lineageheal.core.signals import Signal
 from lineageheal.rag.embeddings import Embedder
 from lineageheal.store.knowledge import (
     ChunkToIndex,
@@ -36,16 +39,31 @@ class ResolvedIncident:
     root_cause: str  # a graph node, `raw.<source>.<dataset>.<column>`
     fix_location: str  # `dbt` or `outside_dbt`
     fix_summary: str
+    # What an approver decided, for a live incident. A benchmark seed case has none, so its text
+    # and its content hash stay as they were.
+    outcome: str | None = None
 
     def text(self) -> str:
         """What is embedded and searched: the symptoms first, then the answer."""
         symptoms = "\n".join(f"- {line}" for line in self.symptoms) or "- no failing check"
-        return (
+        text = (
             f"Resolved incident ({self.fault_class.replace('_', ' ')}, feed {self.feeds})\n"
             f"Symptoms:\n{symptoms}\n"
             f"Root cause: {self.root_cause}\n"
             f"Fix location: {self.fix_location}. {self.fix_summary}"
         )
+        return text if self.outcome is None else f"{text}\nOutcome: {self.outcome}"
+
+
+def symptom_lines(signals: Sequence[Signal]) -> tuple[str, ...]:
+    """One line per failing check: what failed, where, how many rows and dbt's first message."""
+    lines = []
+    for signal in signals:
+        where = ".".join(p for p in (signal.model, signal.column) if p) or signal.name
+        message = signal.message.splitlines()[0] if signal.message else ""
+        failures = signal.failures if signal.failures else "-"
+        lines.append(f"{signal.check_type} on {where}, {failures} rows. {message}".strip())
+    return tuple(lines)
 
 
 class IncidentIndexer:

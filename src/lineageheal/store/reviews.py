@@ -3,21 +3,27 @@
 The API talks to GitHub first and records the decision here only once GitHub has done what was
 asked, so a recorded decision always matches what happened. Recording is one transaction that
 checks the states again, writes the review and moves the fix and the incident together; the
-database allows one review per fix, so two approvers racing cannot both record one.
+database allows one review per fix, so two approvers racing cannot both record one. Decided
+incidents are read back for the knowledge index (FR-REV-04).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Engine, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from lineageheal.core.errors import LineageHealError, StorageError
+from lineageheal.core.signals import Signal
 from lineageheal.store.database import explain_database_error
+from lineageheal.store.incidents import DEMO_FINGERPRINT_PREFIX
 from lineageheal.store.models import Fix, Incident, Review
+from lineageheal.store.models import Signal as SignalRow
+from lineageheal.store.runs import to_signal
 
 
 class NotDecidableError(LineageHealError):
@@ -53,6 +59,20 @@ class StoredReview:
     decision: str
     reason: str | None
     decided_at: datetime
+
+
+@dataclass(frozen=True)
+class DecidedIncident:
+    """An incident with an approver's decision on its fix, as the knowledge index needs it."""
+
+    incident_id: int
+    fault_class: str | None
+    root_node: str | None
+    root_cause: dict[str, Any] | None
+    fix_files: tuple[str, ...]
+    decision: str
+    reason: str | None
+    signals: tuple[Signal, ...]
 
 
 class ReviewRepository:
@@ -184,4 +204,55 @@ class ReviewRepository:
         except SQLAlchemyError as exc:
             raise StorageError(
                 f"Could not read the decision: {explain_database_error(exc)}"
+            ) from exc
+
+    def decided_incidents(self) -> list[DecidedIncident]:
+        """Every incident whose fix has a decision, oldest decision first.
+
+        The demo's sample incidents are left out: they are not history to learn from (D-63).
+        Who decided is not returned, since nothing here needs a person's login.
+
+        Raises:
+            StorageError: The database could not be read.
+        """
+        try:
+            with Session(self._engine) as session:
+                rows = session.execute(
+                    select(Incident, Fix, Review)
+                    .join(Fix, Fix.incident_id == Incident.id)
+                    .join(Review, Review.fix_id == Fix.id)
+                    .where(~Incident.fingerprint.startswith(DEMO_FINGERPRINT_PREFIX))
+                    .order_by(Review.id)
+                ).all()
+                # One review per fix, but an incident could in principle have decided fixes
+                # from two attempts; the latest decision is the one that stands.
+                latest = {incident.id: (incident, fix, review) for incident, fix, review in rows}
+                signals: dict[int, list[Signal]] = {}
+                for row in session.scalars(
+                    select(SignalRow)
+                    .where(SignalRow.incident_id.in_(latest))
+                    .order_by(SignalRow.id)
+                ):
+                    assert row.incident_id is not None  # noqa: S101  # selected by it
+                    signals.setdefault(row.incident_id, []).append(to_signal(row))
+                return [
+                    DecidedIncident(
+                        incident_id=incident.id,
+                        fault_class=incident.fault_class,
+                        root_node=incident.root_node,
+                        root_cause=None
+                        if incident.root_cause is None
+                        else dict(incident.root_cause),
+                        fix_files=tuple(fix.files),
+                        decision=review.decision,
+                        reason=review.reason,
+                        signals=tuple(signals.get(incident.id, ())),
+                    )
+                    for incident, fix, review in sorted(
+                        latest.values(), key=lambda entry: entry[2].id
+                    )
+                ]
+        except SQLAlchemyError as exc:
+            raise StorageError(
+                f"Could not read decided incidents: {explain_database_error(exc)}"
             ) from exc

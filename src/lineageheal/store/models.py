@@ -75,7 +75,7 @@ REVIEW_DECISIONS = ("approved", "rejected")
 # Mirror `NodeKind` and `EdgeKind` in lineageheal.lineage.graph.
 LINEAGE_NODE_KINDS = ("raw", "seed", "model")
 LINEAGE_EDGE_KINDS = ("direct", "transform", "aggregate", "filter")
-# What the knowledge index holds: runbooks now, decided incidents once reviews exist.
+# What the knowledge index holds: runbooks, and incidents an approver has decided (D-106).
 KNOWLEDGE_SOURCES = ("runbook", "incident")
 
 

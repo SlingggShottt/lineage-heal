@@ -2,8 +2,8 @@
 
 Indexing is safe to repeat: a runbook whose text and embedding model are unchanged is skipped
 before anything is embedded, a changed one has its chunks replaced in one transaction, and a
-runbook deleted from the repository is removed from the index. Decided incidents join the index
-when reviews exist (LH-053); they go through the same store.
+runbook deleted from the repository is removed from the index. Decided incidents go through the
+same store (`rag.incidents`, `agents.learning`) and are never removed by a runbook pass.
 """
 
 from dataclasses import dataclass

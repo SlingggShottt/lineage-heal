@@ -25,7 +25,7 @@
 | Data quality | dbt tests, plus project-defined generic tests and anomaly monitors | — |
 | Orchestration | Dagster OSS + dagster-dbt | 1.x |
 | Lineage | OpenLineage, sqlglot, NetworkX | latest |
-| Agents | LangGraph + LangChain core, Postgres checkpointer | 1.x |
+| Agents | LangGraph + LangChain core | 1.x |
 | LLMs | Gemini (primary), Groq (fallback) | see [Models](#models) |
 | Retrieval | Postgres + pgvector, fastembed | Postgres 17 |
 | App database | SQLAlchemy, psycopg 3, Alembic | 2.x / 3.x / 1.x |
@@ -111,9 +111,9 @@ OpenLineage events are stored as JSONB in Postgres, and the column-level graph i
 
 ## Agents and LLMs
 
-**LangGraph** (MIT, `langgraph` 1.x, added in LH-051; it brings `langchain-core` and `langsmith` as dependencies, and tracing stays off until LH-043) runs the Detector → Investigator → Fixer workflow as a stateful graph, with explicit human-in-the-loop interrupts. **LangChain core** supplies the model interfaces. Agent outputs are validated as Pydantic models (structured output).
+**LangGraph** (MIT, `langgraph` 1.x, added in LH-051; it brings `langchain-core` and `langsmith` as dependencies, and tracing stays off until LH-043) runs the Detector → Investigator → Fixer workflow as a stateful graph. **LangChain core** supplies the model interfaces. Agent outputs are validated as Pydantic models (structured output).
 
-**langgraph-checkpoint-postgres** (not yet added: it arrives with the review pause, LH-056, because it needs a second Postgres driver and nothing pauses before then) persists graph state to Postgres. A healing run pauses at the review interrupt and its GitHub Actions job ends; when an approver decides, a new job resumes the graph from the saved checkpoint. Without a durable checkpointer, the workflow would have to stay running for however long review takes.
+**langgraph-checkpoint-postgres** is not used (D-106). It was planned for a review pause: a run would stop at an interrupt and resume from a saved checkpoint after the decision. Everything a decision affects is already in Postgres, so a run instead ends when its pull requests are open and the next run learns the decision first. That avoids the package, its tables and a second Postgres driver, and a resume that would have needed the embedding model on the API host.
 
 ### Models
 
@@ -127,7 +127,7 @@ Prompts are rendered with **Jinja2** (BSD-3-Clause, in a sandbox) and their fron
 
 Model IDs live in configuration, never in code. All calls go through `lineageheal.llm`, which handles rate limiting, retries and fallback. The providers are called over plain `httpx` rather than their SDKs (D-41), so the layer adds no dependency; `LangChain core` is used by the agents, not by this layer.
 
-**Considered:** CrewAI and AutoGen (less explicit control over state and branching), OpenAI and Anthropic APIs (no free tier), local models via Ollama (not available in CI runners), LangGraph's in-memory or SQLite checkpointers (lost when an ephemeral runner exits).
+**Considered:** CrewAI and AutoGen (less explicit control over state and branching), OpenAI and Anthropic APIs (no free tier), local models via Ollama (not available in CI runners), LangGraph checkpointers of any kind (D-106).
 
 ## Retrieval (RAG)
 
@@ -188,7 +188,7 @@ Shared UI components (button, badge, card, skeleton) are shadcn/ui source copied
 |---|---|---|
 | `ci.yml` | Every pull request and push to `main` | Two jobs: Python lint, types and tests, with the dbt scenarios (which include a build of the whole project on fixtures through the `ci` target) inside `make test`; and a secret scan of the new commits. The frontend job is not built yet (LH-099) |
 | `pipeline.yml` | Daily cron, manual | Ingest feeds, run dbt on MotherDuck |
-| `heal.yml` | Pipeline failure, manual, resume after review | Run the agent workflow on the new incident, or resume it from its checkpoint |
+| `heal.yml` | Pipeline failure, manual | Learn from decided incidents, then run the agent workflow on the run's incidents |
 | `benchmark.yml` | Manual only | Fault-injection benchmark on local DuckDB |
 
 Third-party actions are kept to a minimum and pinned to commit SHAs: `actions/checkout` and `astral-sh/setup-uv` (both MIT). The CI job installs the same uv version that created `uv.lock` and fails if the lockfile is out of date.

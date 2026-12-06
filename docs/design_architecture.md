@@ -57,7 +57,7 @@ flowchart TB
         DDB[("Local DuckDB<br/>sandbox, bench")]
     end
 
-    PG[("Neon Postgres + pgvector<br/>app state, lineage, knowledge,<br/>Dagster runs, agent checkpoints")]
+    PG[("Neon Postgres + pgvector<br/>app state, lineage, knowledge,<br/>Dagster runs")]
 
     subgraph Serve["Serving"]
         API["FastAPI on Render"]
@@ -365,7 +365,7 @@ The dbt project lives in `dbt/`. Its profile has four targets: `dev` (local Duck
   - **Reading them.** `lineageheal signals <run_id>` prints a run's summary from the store. The parser is a pure function of the two files, with no clock and no warehouse, so the Detector can call it directly. The application database will import these summaries as its run and signal rows (LH-036); until then the files are the record.
   - **Verified live.** A damaged AMFI report on real data failed the run; `lineageheal signals` then showed `brz_amfi__navall.nav_inr`, `not_null`, 1 row, with `gld_market_daily_summary`, `gld_mf_nav_daily` and `slv_amfi__nav` skipped, and the three files were in `runs/<run_id>/`.- **Run storage** uses `dagster-postgres` on Neon, so the local Dagster UI can browse runs executed in Actions.
 - **Scheduling:** `pipeline.yml` runs on a cron (default early morning IST) for the previous trade date, after all three feeds have published. It materialises the day's partition, uploads dbt artifacts, and records signals.
-- **Hand-off to healing:** if the run records any failure signal, a dependent `heal` job in the same workflow starts with the run's artifacts. `heal.yml` can also be triggered manually or dispatched by the API (resume after review).
+- **Hand-off to healing:** if the run records any failure signal, a dependent `heal` job in the same workflow starts with the run's artifacts. `heal.yml` can also be triggered manually. There is no resume after review: a decision is learned at the start of the next `heal` run (D-106).
 
 ## 7. Lineage
 
@@ -405,7 +405,8 @@ The dbt project lives in `dbt/`. Its profile has four targets: `dev` (local Duck
 
 ```mermaid
 flowchart TD
-    S([Start]) --> D["Detect and correlate"]
+    S([Start]) --> L["Learn: index decided incidents"]
+    L --> D["Detect and correlate"]
     D --> I["Investigate"]
     I -->|more evidence needed, budget left| I
     I -->|root cause in dbt| P["Write patch"]
@@ -416,15 +417,16 @@ flowchart TD
     V -->|failed, no attempts left| X["Mark fix unverified"]
     V -->|passed| PR["Open pull request"]
     G --> IS["Open issue"]
-    PR --> R{{"Interrupt: await human review"}}
-    R --> L["Record outcome and index"]
-    IS --> L
-    X --> L
-    U --> L
-    L --> E([End])
+    PR --> E([End])
+    IS --> E
+    X --> E
+    U --> E
+    PR -.->|"approver decides in the dashboard;<br/>learned at the start of the next run"| L
 ```
 
-As built (LH-051, LH-056), the graph is `detect`, then `investigate` repeated for each of the run's incidents, then `fix` repeated for each incident the Investigator concluded on (`agents/graph/`). The `fix` node runs the patch, sandbox and pull request branch for a cause in dbt and the suggestion and issue branch for one outside it, and opens nothing on GitHub unless publishing is on (`heal --publish`); the review interrupt and the checkpoint are LH-097. Each node is a plain method over the Detector, Investigator and repositories, so LangGraph only decides the order. An incident already past investigation is skipped, and an investigation that crashes is recorded as `failed` without stopping the others. The finished graph is built with LangGraph and checkpointed to Postgres (`langgraph-checkpoint-postgres`). The run pauses at the review interrupt and the workflow job ends. When an approver decides, the API dispatches `heal.yml` in resume mode, which continues from the checkpoint into the learning step.
+As built (LH-051, LH-056), the graph is `detect`, then `investigate` repeated for each of the run's incidents, then `fix` repeated for each incident the Investigator concluded on (`agents/graph/`). The `fix` node runs the patch, sandbox and pull request branch for a cause in dbt and the suggestion and issue branch for one outside it, and opens nothing on GitHub unless publishing is on (`heal --publish`); Each node is a plain method over the Detector, Investigator and repositories, so LangGraph only decides the order. An incident already past investigation is skipped, and an investigation that crashes is recorded as `failed` without stopping the others.
+
+**No pause for review (LH-097, D-106).** A run ends once its pull requests and issues are open; it does not wait at an interrupt and is not checkpointed. The incident's `fix_proposed` status is the pause: the approver decides in the dashboard, the API records the decision once GitHub has acted (D-67) or reconciles one made on GitHub (D-70), and nothing in the graph needs to continue. What the decision teaches is picked up by the `learn` node, the first step of every `heal` run (`agents/learning.py`): it reads every incident whose fix has a review, writes it up like a benchmark seed case (symptoms from its signals, the concluded root cause, the fix's reason and files) with one more line, the outcome (an approval, or a rejection with its reason, never the reviewer's login), and indexes it into the live namespace as `incident-<id>`. That meets FR-REV-04 ("before the next healing run") by construction. A write-up already indexed as it stands is skipped before anything is embedded, so a run with nothing new costs one read per decided incident, and the embedding model is loaded only if something is embedded. The demo's sample incidents (`seed:` fingerprints, D-63) and an incident with no concluded root cause are left out. `lineageheal learn` does the same on demand. The benchmark builds its graph without a learner, so its index holds seed cases only (FR-BEN-07).
 
 ### 8.2 State
 
@@ -533,7 +535,7 @@ erDiagram
     BENCHMARK_RUN ||--|{ BENCHMARK_RESULT : contains
 ```
 
-Plus standalone tables: `ingestion_log`, `lineage_events`, LangGraph checkpoint tables, and Dagster's own schema.
+Plus standalone tables: `ingestion_log`, `lineage_events` and Dagster's own schema. There are no LangGraph checkpoint tables: a run does not pause for review (D-106).
 
 ### Ingestion log
 
@@ -690,15 +692,16 @@ sequenceDiagram
     AG->>SB: apply patch, build affected subgraph
     SB-->>AG: tests pass
     AG->>APP: push branch, open pull request
-    AG->>PG: status fix_proposed, checkpoint
+    AG->>PG: status fix_proposed (the run ends here)
     R->>API: approve (signed in with GitHub)
     API->>API: check allowlist and CSRF token
     API->>APP: approving review + squash merge with approver's token
     API->>PG: record decision
-    API->>GA: dispatch heal.yml resume
-    GA->>AG: resume from checkpoint
-    AG->>PG: index outcome for retrieval
+    GA->>AG: next heal job
+    AG->>PG: learn: index the decided incident and its outcome
 ```
+
+The API never runs the agents: indexing needs the embedding model, which the API host is kept free of (D-62), so the decision is learned by the next `heal` run or by `lineageheal learn`.
 
 ### 10.3 Pull request template (agent-generated)
 

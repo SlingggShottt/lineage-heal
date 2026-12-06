@@ -30,9 +30,10 @@ from lineageheal.ingestion.calendar import expectation, read_seed
 from lineageheal.lineage.graph import PATH_COLUMNS, ROW_SET, LineageGraph
 from lineageheal.lineage.service import LineageService
 from lineageheal.rag.chunking import parse_runbook
+from lineageheal.store.incidents import DEMO_FINGERPRINT_PREFIX
 
 # Marks a seeded incident's fingerprint; `reset` finds them by it. The dashboard never shows it.
-FINGERPRINT_PREFIX = "seed:"
+FINGERPRINT_PREFIX = DEMO_FINGERPRINT_PREFIX
 # Stands in for the model and prompt a real run would record; no model made these diagnoses.
 PROVENANCE = "seed"
 NAMESPACE = uuid.UUID("5d0a2b7e-5b1e-4f5e-9a54-0d0f6c1d2a11")

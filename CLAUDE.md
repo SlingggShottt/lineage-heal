@@ -130,8 +130,9 @@ uv run lineageheal log --limit 10                # recent ingestion attempts
 uv run lineageheal signals RUN_ID                # failure signals recorded for a pipeline run
 uv run lineageheal index                         # embed docs/runbooks into the knowledge index; needs DATABASE_URL
 uv run lineageheal search "QUERY"                # hybrid search over the knowledge index; --fault-class, --source
+uv run lineageheal learn                         # index incidents approvers have decided (heal does this first); needs DATABASE_URL
 uv run lineageheal detect RUN_ID                 # signals + download failures, grouped into incidents; needs DATABASE_URL
-uv run lineageheal heal RUN_ID                   # detect, investigate, then verify a fix in a sandbox (patch for dbt causes, suggestion otherwise); needs DATABASE_URL and an LLM key; --incident ID; --publish opens the PR or issue (needs GITHUB_*)
+uv run lineageheal heal RUN_ID                   # learn from decisions, detect, investigate, then verify a fix in a sandbox (patch for dbt causes, suggestion otherwise); needs DATABASE_URL and an LLM key; --incident ID; --publish opens the PR or issue (needs GITHUB_*)
 uv run lineageheal dev inject-fault amfi --fault blank-nav --date 2026-10-15   # local raw zone only
 uv run lineageheal dev llm-smoke                 # one tiny call per LLM provider and tier; needs your own keys in .env
 uv run lineageheal dev github-smoke              # signs in as the GitHub App and reads the base branch; needs the GITHUB_* settings in .env
