@@ -1,0 +1,947 @@
+\documentclass[journal]{IEEEtran}
+
+% Packages available in any TeX Live 2022+ installation and on Overleaf.
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{makecell}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,backgrounds}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\hyphenation{Lineage-Heal data-set data-sets lake-house}
+
+% Values that come from the full benchmark run (backlog item LH-074).
+% Every \TBD must be replaced from report.json before submission.
+\newcommand{\TBD}{\textcolor{red}{\textbf{TBD}}}
+\newcommand{\cn}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{LineageHeal: Lineage-Guided Agents for Verified Repair of Data-Quality Faults in Financial Data Pipelines}
+
+\author{First~A.~Author and Second~B.~Author%
+\thanks{Manuscript received Month DD, 2026. (Corresponding author: First A. Author.)}%
+\thanks{The authors are with the Department of ..., Institution, City, Country (e-mail: author@institution.edu).}}
+
+\markboth{IEEE Transactions on Knowledge and Data Engineering,~Vol.~XX, No.~X, Month~2026}%
+{Author \MakeLowercase{\textit{et al.}}: LineageHeal: Lineage-Guided Agents for Verified Repair of Data-Quality Faults}
+
+\maketitle
+
+\begin{abstract}
+Pipelines that load public financial feeds break often, and the costly part of an incident is diagnosis: tracing a failed check back through layers of transformations to the change that caused it. We present LineageHeal, a pipeline for Indian end-of-day market data (NSE equities, AMFI mutual fund NAVs and FBIL reference rates) in which a failed data-quality check starts three agents. A deterministic Detector groups failure signals by shared ancestors in a column-level lineage graph. An Investigator, driven by a large language model, searches that graph with a closed set of read-only tools under a hard budget. A Fixer writes a dbt patch that is accepted only if the affected subgraph rebuilds in a sandbox with every failing check fixed and none broken, and a person must still approve it. Causes outside the transformation code get a suggested change instead. We also release a benchmark of 105 injected faults over five fault classes and three feeds, a replay of NSE's July 2024 format change, two baselines with matched information, and scoring with Wilson intervals. On almost three years of real feeds, calendar-aware monitors accept healthy holiday reports that a weekday rule read as 92\% short, and running every check over every date, rather than only the latest, found checks that fail on healthy data: a stale previous close in NSE's files, unit splits that no feed lists, and AMFI's month-end and bank-holiday reports. In a case study of six live runs on one renamed column, the diagnosis was right in one of three runs before two grounding changes and in three of three after them, and two of the last three runs produced a patch that passed the sandbox.
+% Before submission, add one sentence with the headline benchmark numbers from report.json (LH-074), e.g.
+% "On the 75 test faults, LineageHeal reaches a top-1 root-cause accuracy of X% (95% CI a-b) against Y% for the strongest baseline."
+\end{abstract}
+
+\begin{IEEEkeywords}
+Agents, automated repair, data lineage, data pipelines, data quality, financial data, large language models, root-cause analysis.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{B}{rokers}, fund platforms and research groups in India build products on a handful of daily public files: the National Stock Exchange (NSE) bhavcopy (its daily end-of-day price file), the Association of Mutual Funds in India (AMFI) NAV report and the reference rates of Financial Benchmarks India (FBIL). The files are free, but nobody promises that tomorrow's file will look like today's. In July 2024 NSE moved its equity bhavcopy to the Unified Distilled File Format (UDiFF). File names, column names, column order and the date format all changed at once, and any pipeline reading the old layout broke on the first trading day after the switch.
+
+Detecting a break like this is largely a solved problem: declarative tests and anomaly monitors flag a null price or a half-empty file as soon as the data is built \cite{schelter2018deequ,breck2019validation}. Diagnosis is not solved. In an industry survey of 200 data professionals, respondents reported an average of 67 data incidents a month and about 15 hours to resolve each \cite{montecarlo2023}. Most of that time goes into walking upstream from the failing table, comparing files and reading transformation code until the first wrong value turns up. Large language models (LLMs) can read code and logs, and they have been used to suggest root causes for cloud incidents \cite{ahmed2023recommending,chen2024rcacopilot} and to patch software repositories \cite{jimenez2024swebench,xia2024agentless}. Data pipelines differ in two ways that matter. First, the structure that links a symptom to its cause is the data flow between columns, not a call graph or a stack trace. Second, a fix can be checked by rebuilding the affected tables, which gives a verification signal that most incident tools do not have.
+
+This paper describes LineageHeal, a system built around those two points. Its agents reason over a column-level lineage graph computed from the compiled SQL of a dbt project, and no fix reaches a reviewer unless it has rebuilt the affected subgraph in a sandbox. The main contributions are:
+\begin{enumerate}
+\item A three-stage healing design in which the stages that must be predictable (grouping, fingerprinting, path checks, verification) are deterministic code, and the model only chooses among options the code offers (Sections~\ref{sec:detector}--\ref{sec:fixer}).
+\item A lineage representation with typed column edges and row-set nodes that gives filter predicates, whole files and untraceable models a place in the graph (Section~\ref{sec:lineage}).
+\item A sandbox acceptance rule that compares every node's status before and after a patch, so a patch that deletes a failing test, or fixes nothing because nothing failed, is rejected (Section~\ref{sec:fixer}).
+\item A reproducible benchmark of 105 specified faults over three real feeds, a held-out replay of the July 2024 format change, two baselines with matched information, and a scoring procedure with Wilson intervals (Section~\ref{sec:benchmark}).
+\item Measurements on real data from January 2024 to November 2026: calibration of calendar-aware monitors and price, NAV and rate checks, the faults in our own design that the history exposed, and a case study of six live diagnosis runs that points to the grounding information the model needed (Section~\ref{sec:results}).
+\end{enumerate}
+The full benchmark comparison is specified here and its scoring code is complete, but the run itself was still pending when this version was prepared; Section~\ref{sec:benchres} states what remains.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Data Validation and Observability}
+Deequ expresses unit tests for data as constraints over a dataset and computes them incrementally \cite{schelter2018deequ}. TensorFlow Data Validation checks training data against an inferred schema and flags drift between spans \cite{breck2019validation}. dbt tests \cite{dbt} and Great Expectations \cite{gx} bring the same idea into transformation projects. Surveys of data errors \cite{abedjan2016detecting,rahm2000cleaning} and of production ML data \cite{polyzotis2018lifecycle} conclude that no single detector finds every error class, and that the hard step is attributing an error to its cause. Observability products add freshness, volume and distribution monitors. In our tests one such package, Elementary \cite{elementary}, missed a halved file on calendar-shaped data (Section~\ref{sec:real}), which led us to write monitors that know the publishing calendar.
+
+\subsection{Lineage and Provenance}
+Why- and where-provenance characterize which input tuples justify an output \cite{buneman2001why}, and lineage tracing in warehouses inverts view definitions to find contributing source rows \cite{cui2000tracing}. A survey by Ikeda and Widom covers lineage models and systems \cite{ikeda2009lineage}. Production systems usually work at schema level instead: OpenLineage \cite{openlineage} records job inputs and outputs, and SQL parsers such as sqlglot \cite{sqlglot} recover column dependencies from query text. LineageHeal uses schema-level column lineage. It is cheap to compute on every build and carries enough structure to localize a fault to a file column. We do not track row-level provenance.
+
+\subsection{LLMs for Incidents and Repair}
+Ahmed \emph{et al.}\ fine-tuned LLMs on 40,000 cloud incidents to recommend root causes and mitigations \cite{ahmed2023recommending}. RCACopilot retrieves similar past incidents and has a model predict a category and explanation \cite{chen2024rcacopilot}. ReAct interleaves reasoning steps with tool calls \cite{yao2023react}, and retrieval-augmented generation grounds a model in retrieved text \cite{lewis2020rag}. For code, SWE-bench measures whether agents resolve real GitHub issues \cite{jimenez2024swebench}, and Agentless shows that a fixed localize-repair-validate pipeline can match open-ended agents \cite{xia2024agentless}. Automated program repair has long used tests as the acceptance oracle \cite{legoues2012genprog,monperrus2018bibliography}. LineageHeal borrows that oracle, and like Agentless it keeps the control flow in code rather than in the model. The self-healing goal itself goes back to autonomic computing \cite{kephart2003vision}; we keep a person in the loop for every change.
+
+Table~\ref{tab:related} places the approaches side by side. Each mark is our reading of the capability as the cited paper describes it, not a measurement. To our knowledge, no published system combines column-level fault localization with patches that are verified by rebuilding the affected part of a data pipeline.
+
+\begin{table}[t]
+\centering
+\caption{Capabilities of Related Approaches (\checkmark{} Yes, $\circ$ Partial, -- No)}
+\label{tab:related}
+\setlength{\tabcolsep}{2.5pt}
+\scriptsize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Approach & Detect & \makecell{Column\\localize} & \makecell{Past\\incidents} & \makecell{Writes\\fix} & \makecell{Exec.\\verify} & \makecell{Human\\gate} \\
+\midrule
+Data tests \cite{schelter2018deequ,dbt} & \checkmark & -- & -- & -- & -- & -- \\
+Schema checks \cite{breck2019validation} & \checkmark & $\circ$ & -- & -- & -- & -- \\
+Cloud RCA \cite{ahmed2023recommending} & -- & -- & $\circ$ & $\circ$ & -- & \checkmark \\
+RCACopilot \cite{chen2024rcacopilot} & -- & -- & \checkmark & -- & -- & \checkmark \\
+Code agents \cite{xia2024agentless} & -- & -- & -- & \checkmark & \checkmark & $\circ$ \\
+LineageHeal & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Problem Formulation}
+\label{sec:problem}
+
+A pipeline is a set of tables $\mathcal{T}$ built by SQL models from raw files. Its column-level lineage graph is
+\begin{equation}
+G = (V, E, \kappa), \quad \kappa : E \to \{\textsc{dir}, \textsc{tr}, \textsc{agg}, \textsc{flt}, \textsc{inf}\},
+\label{eq:graph}
+\end{equation}
+where a node $v \in V$ is a column \cn{t.c} or a row-set node \cn{t.*} of a table $t$, and an edge $(u,v)$ says that $v$ depends on $u$. The edge kinds are a direct copy or rename (\textsc{dir}), an expression (\textsc{tr}), an aggregate (\textsc{agg}), a use only in a predicate (\textsc{flt}), and a table-level guess where SQL could not be traced (\textsc{inf}). For a node $v$ and depth $d$, let
+\begin{equation}
+A_d(v) = \{v\} \cup \{u \in V : \mathrm{dist}_{G'}(u, v) \le d\},
+\label{eq:ancestors}
+\end{equation}
+where $G'$ is $G$ without \textsc{flt} edges and $\mathrm{dist}$ counts edges on a shortest directed path.
+
+A build produces a set of signals $S$. Each signal $s$ is a failed or warning check, a model error or a failed download, and is placed on a node $n(s) \in V$. A fault is a change to a raw file or to the project's code. Its root cause $r^\ast$ is the most upstream node whose schema or values differ from those of a clean build of the same date. A renamed or blanked column makes $r^\ast$ that raw column. A file that never arrived has no columns to differ, so $r^\ast$ is the file's row-set node. Given $S$, $G$ and read access to the warehouse and raw files, a system must return (i) a ranked list $R = (r_1, r_2, \ldots)$ of candidate root-cause nodes; (ii) a fix location $\ell \in \{\textsf{dbt}, \textsf{external}\}$; and (iii) when $\ell = \textsf{dbt}$, an optional patch $\pi$ to the dbt project. A patch is useful only if the verification predicate of Section~\ref{sec:fixer} holds. Throughout, a \emph{fix} is either a patch, for a cause in the dbt project, or a \emph{suggestion}, a written change for a person to make when the cause lies outside it. Because a change of layout can make many columns vanish together, each fault carries a set $\mathcal{A} \ni r^\ast$ of accepted answers.
+
+\section{System Design}
+\label{sec:design}
+
+Fig.~\ref{fig:arch} shows the system. The top row is the data plane, which runs every day whether or not anything fails. The middle row holds the shared state the agents read. The bottom row is the control plane, which starts only when a build records a failure. The rest of this section follows the figure from left to right.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, text width=1.85cm, minimum height=0.95cm, inner sep=2pt, fill=white},
+  data/.style={box, fill=blue!6},
+  ctrl/.style={box, fill=orange!10},
+  store/.style={box, fill=gray!12},
+  human/.style={box, fill=green!10},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  darr/.style={-{Stealth[length=2mm]}, thick, dashed},
+  lbl/.style={font=\tiny, fill=white, inner sep=1pt}
+]
+% data plane
+\node[data] (src) at (0,0) {Publishers\\NSE, AMFI,\\RBI (FBIL)};
+\node[data] (ld) at (2.3,0) {Loaders\\polite HTTP,\\integrity checks};
+\node[data] (raw) at (4.6,0) {Raw zone\\write-once,\\hash-keyed};
+\node[data] (stg) at (6.9,0) {Staging\\unzip, HTML\\table to CSV};
+\node[data] (brz) at (9.2,0) {Bronze\\typed raw};
+\node[data] (slv) at (11.5,0) {Silver\\conformed,\\monitored};
+\node[data] (gld) at (13.8,0) {Gold\\business\\tables};
+\node[data] (cons) at (16.1,0) {Consumers};
+\draw[arr] (src) -- (ld); \draw[arr] (ld) -- (raw); \draw[arr] (raw) -- (stg);
+\draw[arr] (stg) -- (brz); \draw[arr] (brz) -- (slv); \draw[arr] (slv) -- (gld); \draw[arr] (gld) -- (cons);
+% shared state
+\node[store] (lin) at (4.6,-1.75) {Column lineage\\graph (sqlglot\\over manifest)};
+\node[store] (kb) at (6.9,-1.75) {Knowledge index\\pgvector + FTS};
+\node[store] (app) at (11.5,-1.75) {App database\\runs, incidents,\\evidence, fixes};
+\node[store] (llm) at (9.2,-1.75) {LLM client\\Gemini / Groq,\\limits, fallback};
+\node[store] (sig) at (13.8,-1.75) {Run artifacts\\and signals};
+% control plane
+\node[ctrl] (det) at (0,-3.5) {Detector\\group, classify,\\fingerprint};
+\node[ctrl] (inv) at (2.3,-3.5) {Investigator\\bounded tool\\search};
+\node[ctrl] (fix) at (4.6,-3.5) {Fixer\\full-file\\rewrite};
+\node[ctrl] (sb) at (6.9,-3.5) {Sandbox\\before/after\\\texttt{dbt build}};
+\node[ctrl] (sug) at (9.2,-3.5) {Suggester\\issue for causes\\outside dbt};
+\node[ctrl] (gh) at (11.5,-3.5) {GitHub App\\branch, PR,\\issue};
+\node[human] (dash) at (13.8,-3.5) {Dashboard\\evidence, diff,\\lineage};
+\node[human] (appr) at (16.1,-3.5) {Approver\\approve or\\reject};
+% data-plane to state
+\draw[arr] (gld.south) -- (sig.north) node[lbl, midway, right] {checks};
+\draw[arr] (slv.south) to[out=-90,in=90] (sig.north west);
+\draw[darr] (brz.south) to[out=-110,in=60] node[lbl, pos=0.35, left] {manifest} (lin.north east);
+% control flow
+\draw[arr] (sig.south) to[out=-90,in=0] ($(sig.south)+(-1,-0.45)$) -- ($(det.north)+(1,0.35)$) to[out=180,in=90] (det.north);
+\draw[arr] (det) -- (inv); \draw[arr] (inv) -- (fix); \draw[arr] (fix) -- (sb);
+\draw[arr] (sb.east) -- ($(sb.east)+(0.2,0)$) |- ($(gh.south)+(0,-0.7)$) -- (gh.south) node[lbl, pos=0.25, left] {passed};
+\draw[arr] (inv.south) -- ($(inv.south)+(0,-0.35)$) -| (sug.south);
+\draw[arr] (sug) -- (gh);
+\draw[arr] (gh) -- (dash); \draw[arr] (dash) -- (appr);
+% agents read state
+\draw[darr] (lin.south) -- (inv.north east);
+\draw[darr] (kb.south) -- (inv.north east);
+\draw[darr] (llm.south west) -- (inv.north east);
+\draw[darr] (app.south) to[out=-90,in=90] (dash.north west);
+% decided incidents are indexed at the start of the next healing run
+\draw[arr] (app.south west) -- ++(0,-0.3) -| node[lbl, pos=0.75, below] {decisions, each heal run} (kb.south east);
+% plane labels
+\node[font=\scriptsize\bfseries, anchor=west, rotate=90] at (-1.35,-0.6) {Data plane};
+\node[font=\scriptsize\bfseries, anchor=west, rotate=90] at (-1.35,-4.2) {Control plane};
+\end{tikzpicture}}
+\caption{LineageHeal architecture. Top row (blue): the daily data plane from publishers to consumers. Middle row (grey): state that the agents read, namely the lineage graph built from the compiled dbt manifest, a hybrid knowledge index, the rate-limited LLM client and the application database. Bottom row (orange): the control plane, which starts when a build records a failure signal. Green boxes are human-facing. Dashed arrows are reads; solid arrows are data or control flow. Each healing run starts by indexing the incidents whose fix a person has decided, which closes the loop from the approver back to the knowledge index.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Ingestion and the Raw Zone}
+\label{sec:ingestion}
+Each loader downloads one dataset for one trade date, checks that the payload is intact (a complete zip, a gzip stream, a JSON list or a single closed HTML table), and stores the bytes exactly as published. Raw objects are never overwritten. A file's key includes a prefix of its SHA-256 digest:
+\begin{equation}
+\begin{aligned}
+\mathrm{key} = {}&\texttt{raw/source=}s\texttt{/dataset=}d\\
+&\texttt{/trade\_date=}t\texttt{/}h_{16}(b)\texttt{\_\_}f,
+\end{aligned}
+\label{eq:key}
+\end{equation}
+where $h_{16}(b)$ is the first 16 hex digits of the digest of the bytes $b$ and $f$ is the sanitized original name. A republished file therefore becomes a new object, an identical one resolves to the existing key, and ingestion is idempotent per $(s, d, t)$. Raw files are read schema-on-read, so a renamed column fails in a dbt model, where lineage can trace it, and not inside a loader.
+
+Two feeds needed adapters. NSE serves zip archives and the RBI archive that republishes FBIL rates serves an HTML table named \cn{.xls}; neither is readable by DuckDB \cite{raasveldt2019duckdb}. A staging step writes a derived CSV next to each raw object, keyed by the same hash, and leaves the raw bytes untouched. The step is deterministic, so the staged area can be rebuilt from the raw zone at any time.
+
+\subsection{Lakehouse Layers and Checks}
+\label{sec:monitors}
+Sixteen dbt models in three layers follow the lakehouse pattern \cite{armbrust2021lakehouse}: six bronze models type the raw columns, six silver models clean and conform them (latest file version per day, units, vocabularies), and four gold models serve consumers, among them split-adjusted equity prices and a daily summary of all three feeds that states, for each feed, whether a file was due and whether it is missing. Table~\ref{tab:checks} lists the 275 data tests in the compiled project, grouped by what they guard.
+
+\begin{table}[t]
+\centering
+\caption{Data Tests in the Compiled dbt Project}
+\label{tab:checks}
+\footnotesize
+\begin{tabular}{@{}L{2.15cm}L{4.95cm}r@{}}
+\toprule
+Family & Tests & Count \\
+\midrule
+Row values & \cn{not\_null} (140), \cn{non\_negative} (58), \cn{accepted\_values} (15), \cn{positive} (12) & 225 \\
+Keys & \cn{unique}, \cn{unique\_combination} & 22 \\
+Cross-row, cross-feed & singular SQL assertions & 14 \\
+Volume, distribution & \cn{volume\_anomaly}, \cn{distribution\_anomaly} & 4 \\
+Plausible moves & price, NAV and FX move checks & 6 \\
+Timeliness & \cn{fresh\_within}, \cn{file\_present\_when\_expected} & 4 \\
+\midrule
+Total & & 275 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Row-level tests cannot see a file that is half empty or rescaled, since every remaining value is valid. For that the project uses its own monitors. Let $x_t$ be a metric of date $t$, such as the row count or the median close. Dates are split into two kinds with the exchange calendar $C$, a seed of exceptions to the weekday rule:
+\begin{equation}
+k(t) = \begin{cases} \textsf{business} & \text{if } \mathrm{dow}(t) \le 5 \text{ and } t \notin C,\\ \textsf{other} & \text{otherwise.}\end{cases}
+\label{eq:kind}
+\end{equation}
+where $\mathrm{dow}$ numbers the days of the week from Monday (1) to Sunday (7). $C$ is NSE's calendar: its official holiday list where NSE serves one, and closures confirmed by asking NSE again for earlier years. AMFI is assumed to follow it on regular days. FBIL publishes on bank working days, which differ from trading days, so it has its own calendar. FBIL publishes no holiday list the project can read, so the calendar is observed: the 59 weekdays from January 2024 to November 2026 for which the RBI archive holds no rate. The baseline of $t$ is the median of the $L$ most recent earlier dates of the same kind, $H_t = \{u < t : k(u) = k(t)\}$:
+\begin{equation}
+b_t = \operatorname{median}\big(\mathrm{last}_L(H_t)\big), \qquad \delta_t = \frac{x_t}{b_t} - 1 .
+\label{eq:baseline}
+\end{equation}
+A date is anomalous when
+\begin{equation}
+|\delta_t| > \tau \;\wedge\; |H_t| \ge m \;\wedge\; \mathrm{rank}_\downarrow(t) \le D,
+\label{eq:anomaly}
+\end{equation}
+with $L = 10$, $m = 5$, $D = 3$ and $\tau$ set per metric (0.20 for NSE rows and prices, 0.35 for AMFI rows, 0.25 for the median NAV). Only dates present in the data enter $H_t$, so a holiday is a gap and not a zero. The rule never reads the clock, which makes a verdict on a past date identical in development, CI and a benchmark replay. The median keeps one bad day in the history from moving the baseline. The same calendars drive the expected-file check, which warns for each business day without a file, from a feed's first stored file to the newest date of any judged feed. A file that never arrived leaves no row for a row-level test to fail on, so this check and \cn{fresh\_within} are where late data becomes a signal inside dbt.
+
+Price, NAV and rate checks look at one-step returns. For a series $p$ with previous published value $p^-$,
+\begin{equation}
+\rho_t = 100\left(\frac{p_t}{p^-_t} - 1\right).
+\label{eq:return}
+\end{equation}
+For a NAV or a rate, $p^-_t$ is the series' previous published value. For an equity it is the instrument's own close in the same series on the previous trading date in the data, and an instrument that did not trade on that date is not judged. NSE's file carries a previous close of its own, but it is the last close NSE knows: after a block deal, a relisting or a resumed listing it can be years old or a placeholder of one or ten rupees, and measured against it the scale rule below failed on about 90 real dates since January 2024. For equities and NAVs a rise above 400\% or a fall below $-80$\% with no corporate action on that date fails the build, because it is a change of scale. A move beyond 25\% either way only warns; for equities this tier looks at the main EQ series (ordinary shares) alone, where other series showed genuine moves of 25 to 33\%. For exchange rates $|\rho_t| > 20$ fails and $|\rho_t| > 3$ warns. Gold equity prices are first restated for splits and bonuses. A split from face value $F_\mathrm{old}$ to $F_\mathrm{new}$ has multiplier $\mu = F_\mathrm{old}/F_\mathrm{new}$ and a bonus of $n$ for every $h$ held has $\mu = (h+n)/h$. The adjusted close is
+\begin{equation}
+\tilde{p}_t = p_t \prod_{u > t} \mu_u^{-1},
+\label{eq:adjust}
+\end{equation}
+computed in \cn{DECIMAL(24,10)} so that no price passes through floating point. NSE's corporate actions name an instrument by its symbol when the file was downloaded, so an action of a company renamed since carries the new symbol; the ISIN on the ex-date ties it back to the symbol the price file used that day.
+
+Some genuine changes of scale appear in no feed. ETFs split their units by ten or a hundred, SME stocks split by other ratios and mutual funds split units, yet NSE's corporate actions list none of the first two and AMFI publishes no list of the third. Both are kept as seeds of observed splits, filled by a script from the stored history: a scale-sized move with no listed action whose new level holds on the next date and, for a NAV, whose ratio is a power of ten (36 instrument days for NSE, 51 scheme days for AMFI). A listed move is excused only while the value before divided by the value after is within 20\% of the observed ratio, so a unit fault injected on the same day, or on any other instrument or date, still fails. Because dbt holds back a model after a failed test only when the model descends from every parent of the test, each seed is also declared a parent of the gold model it guards; without that, a check reading the seed would no longer stop the daily summary.
+
+\subsection{Column-Level Lineage}
+\label{sec:lineage}
+After \texttt{dbt compile}, the builder parses each model's compiled SQL with sqlglot in the DuckDB dialect, models in topological order, and maps each output column to the columns it reads. An edge takes the strongest relation on its path ($\textsc{dir} < \textsc{tr} < \textsc{agg}$). A column read only in \cn{WHERE}, \cn{JOIN ON}, \cn{GROUP BY}, \cn{HAVING} or \cn{QUALIFY} gets a \textsc{flt} edge to the model's row-set node.
+
+Two details mattered in practice. The compiled SQL reads raw files through table functions such as \cn{read\_csv(...)}, which list no columns, so a \cn{SELECT * EXCLUDE (...)} over a file ended every column at the file as a whole. The builder now replaces each table function with a stand-in table that lists the source's declared columns before tracing. Before this change, none of the 52 column-level ground-truth answers for NSE and FBIL in the benchmark corpus was connected to the graph; after it, all of them were. Second, every raw file has a row-set node with a \textsc{dir} edge to each of its columns. A walk upstream from any column therefore reaches its file, and failures in several columns of one broken file share an ancestor. A model that sqlglot cannot trace gets table-level \textsc{inf} edges, so models built on it still trace.
+
+The graph version is a hash of every model's compiled SQL, every declared column and the builder revision, with the machine-specific raw-zone path removed, so the same project has the same version on any machine. Table~\ref{tab:graph} gives the size of the graph for the current project, and Fig.~\ref{fig:lineage} shows one path through it.
+
+\begin{table}[t]
+\centering
+\caption{Lineage Graph of the Current Project}
+\label{tab:graph}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lr|lr@{}}
+\toprule
+Node type & Count & Edge kind & Count \\
+\midrule
+Model nodes & 221 & \textsc{dir} (copy) & 149 \\
+Raw-file nodes & 72 & \textsc{tr} (expr.) & 111 \\
+Seed nodes & 25 & \textsc{flt} (filter) & 69 \\
+\textbf{All nodes} & \textbf{318} & \textsc{agg} (agg.) & 66 \\
+Tables$^{a}$ & 26 & \textsc{inf} (guess) & 0 \\
+Longest path & 5 & \textbf{All edges} & \textbf{395} \\
+\bottomrule
+\multicolumn{4}{@{}L{8.3cm}@{}}{\scriptsize Nodes are columns plus one row-set node per table. $^{a}$6 raw sources, 16 models, 4 seeds.}
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+  n/.style={draw, rounded corners=2pt, font=\scriptsize\ttfamily, inner sep=2.5pt, fill=white},
+  raw/.style={n, fill=blue!6}, brz/.style={n, fill=orange!10}, slv/.style={n, fill=gray!12}, gld/.style={n, fill=green!10},
+  dir/.style={-{Stealth[length=1.6mm]}, thick},
+  tr/.style={-{Stealth[length=1.6mm]}, thick, dashed},
+  agg/.style={-{Stealth[length=1.6mm]}, double, thick},
+  flt/.style={-{Stealth[length=1.6mm]}, dotted, thick}
+]
+\node[raw, align=center] (file) at (0,0) {raw.amfi.navall\\*};
+\node[raw, align=center] (rnav) at (0,-1.3) {raw.amfi.navall\\"Net Asset Value"};
+\node[brz, align=center] (bnav) at (0,-2.6) {brz\_amfi\_\_navall\\nav\_inr};
+\node[brz, align=center] (brs) at (4.6,-2.6) {brz\_amfi\_\_navall\\*};
+\node[slv, align=center] (snav) at (0,-3.9) {slv\_amfi\_\_nav\\nav\_inr};
+\node[slv, align=center] (srs) at (4.6,-3.9) {slv\_amfi\_\_nav\\*};
+\node[brz, align=center] (ver) at (4.6,-6.6) {brz\_meta\_\_raw\_file\_versions\\arrived\_at};
+\node[gld, align=center] (g1) at (-1.75,-5.3) {gld\_mf\_nav\_daily\\nav\_inr};
+\node[gld, align=center] (g2) at (1.95,-5.3) {gld\_mf\_nav\_daily\\prev\_nav\_inr};
+\node[gld, align=center] (g3) at (0,-6.6) {gld\_mf\_nav\_daily\\nav\_change\_pct};
+\node[gld, align=center] (g4) at (0,-7.9) {gld\_market\_daily\_summary\\nav\_median\_change\_pct};
+\draw[dir] (file) -- (rnav);
+\draw[tr] (rnav) -- (bnav);
+\draw[flt] (rnav.east) -| (brs.north);
+\draw[dir] (bnav) -- (snav);
+\draw[flt] (ver) -- (srs);
+\draw[dir] (snav.south west) -- (g1.north);
+\draw[tr] (snav.south east) -- (g2.north);
+\draw[tr] (snav.south) -- (g3.north);
+\draw[agg] (g3) -- (g4);
+% legend
+\begin{scope}[shift={(3.2,0.25)}]
+\draw[dir] (0,0) -- (0.6,0) node[right, font=\scriptsize] {direct};
+\draw[tr] (0,-0.35) -- (0.6,-0.35) node[right, font=\scriptsize] {transform};
+\draw[agg] (0,-0.7) -- (0.6,-0.7) node[right, font=\scriptsize] {aggregate};
+\draw[flt] (0,-1.05) -- (0.6,-1.05) node[right, font=\scriptsize] {filter};
+\end{scope}
+\end{tikzpicture}}
+\caption{Part of the real lineage graph around the AMFI NAV column; each node shows its table above its column, and \texttt{*} is a row-set node. Blue: raw file; orange: bronze; grey: silver; green: gold. The file's row-set node feeds each raw column, so a walk upstream from any gold column reaches the file. The raw column also feeds the bronze row set through a filter edge, because bronze keeps only lines that carry values. The silver row set depends on the file-version table through a filter edge (one of several): that table decides which version of a republished day is kept.}
+\label{fig:lineage}
+\end{figure}
+
+\subsection{Detector}
+\label{sec:detector}
+After every build the run's dbt artifacts are reduced to signals that name the model, column, check type and failing row count. Downloads that failed before dbt ran are added from the ingestion log if no later attempt for the same feed and date succeeded within a week of the run. One further signal compares the build with the log. Silver keeps the newest version of a republished day by file time, read from the raw zone so that dbt needs no database, but copying or restoring a raw zone resets file times while the log's arrival order cannot be reset. After each run the Detector reads the file time silver used for every republished day from the warehouse just built and raises a \cn{version\_conflict} error where the log names a different newest version, because gold may then be wrong while every dbt test passes. A day is judged only when the log knows all its versions. The Detector then runs Algorithm~\ref{alg:detect}, which contains no model call until its last step.
+
+Two signals belong together when their nodes share an ancestor within $d = 6$ edges of $G'$:
+\begin{equation}
+s_i \sim s_j \iff A_6(n(s_i)) \cap A_6(n(s_j)) \ne \emptyset ,
+\label{eq:group}
+\end{equation}
+and incidents are the connected components of the transitive closure of $\sim$ (union-find). Filter edges are left out because many models filter on the same calendar seed; following them would merge unrelated failures. In the current project no path is longer than five edges (Table~\ref{tab:graph}), so the depth limit never binds: any two signals with a common value ancestor are grouped. The limit exists for deeper projects, where it stops two feeds from being joined through a distant shared table. The root of a group $g$ with nodes $N_g$ is chosen among the ancestors shared by the most members, $M_g = \arg\max_c |\{n \in N_g : c \in A_6(n)\}|$, as
+\begin{equation}
+r_g = \arg\min_{c \in M_g} \sum_{n \in N_g} \mathrm{dist}_{G'}(c, n),
+\label{eq:root}
+\end{equation}
+with ties broken by name so the result is deterministic.
+
+Each check type votes for a fault class $y$ with a weight $w_s$: \cn{not\_null} votes for nulls with 0.6, uniqueness tests for duplicates with 0.7, timeliness checks for late data with 0.7, a failed download for late data with 0.8, the distribution monitor for unit change with 0.5 and the move checks for unit change with 0.6. Every other check, including the volume monitor and the singular assertions, votes \emph{unknown} with 0.2, because a short or long file has several possible causes. The rule class and its confidence are
+\begin{equation}
+\hat{y}_g = \arg\max_y \sum_{s \in g} w_s \mathbf{1}[y_s = y], \qquad c_g = \max_{s \in g,\, y_s = \hat{y}_g} w_s .
+\label{eq:vote}
+\end{equation}
+The incident's fingerprint is $\phi_g = h_{32}(r_g \,\|\, \hat{y}_g)$. If an open incident has the same fingerprint, the new signals are attached to it and nothing else happens. Only for a new incident does one light-tier model call refine the class, confidence and summary. The fingerprint uses the rule class rather than the model's answer, because the model may answer differently on the next run and would then open a duplicate.
+
+\begin{algorithm}[t]
+\caption{Detector}
+\label{alg:detect}
+\footnotesize
+\begin{algorithmic}[1]
+\Require signals $S$, lineage graph $G$, open incidents $\mathcal{I}$
+\State place each $s \in S$ on $n(s)$ (column, else row set, else none)
+\State compute $A_6(n)$ for every placed node on $G'$
+\State $\mathcal{G} \gets$ components of $\sim$ in (\ref{eq:group}) by union-find
+\For{$g \in \mathcal{G}$ in stable order}
+  \State $r_g \gets$ root by (\ref{eq:root}); $(\hat{y}_g, c_g) \gets$ vote (\ref{eq:vote})
+  \State $\phi_g \gets h_{32}(r_g \| \hat{y}_g)$
+  \If{$\exists I \in \mathcal{I}$ open with fingerprint $\phi_g$}
+    \State attach $g$'s signals to $I$ \Comment{no model call}
+  \Else
+    \State open incident with affected models, gold tables, severity
+    \State optionally refine class and summary with one LLM call; on failure keep $(\hat{y}_g, c_g)$
+  \EndIf
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Investigator}
+\label{sec:investigator}
+The Investigator is a bounded search over $G$ (Algorithm~\ref{alg:investigate}). It starts with four tool calls that need no model: a knowledge search on the incident summary, the definitions and sample rows of up to three failing checks (or the ingestion log for a failed download), the lineage four edges above the root, and the dates the failing model holds with each date's row count and blank count. The last call was added after a live run in which the model invented a date (Section~\ref{sec:live}).
+
+At each step the model sees the numbered evidence (the newest item in full, older ones cut to 300 characters) and a frontier of candidate nodes. Let $U = (r_g, u_1, u_2, \ldots)$ list $r_g$ followed by its ancestors within six edges, ordered by distance, and let $Q$ be the set of nodes refuted so far. With $U \setminus Q$ keeping the order of $U$,
+\begin{equation}
+F = \mathrm{prefix}_{10}\left(U \setminus Q\right) \,\Vert\, \left(\left(U_{\mathrm{raw}} \setminus Q\right) \setminus \mathrm{prefix}_{10}\left(U \setminus Q\right)\right),
+\label{eq:frontier}
+\end{equation}
+where $U_{\mathrm{raw}}$ keeps the raw-file nodes of $U$ and $\Vert$ appends one list to another. Raw nodes are always offered because comparing a file's header is the cheapest way to rule a feed in or out. The model returns a structured step: an assessment of the newest evidence (supports, refutes or unclear for one node), its leading node $v^\star$ with confidence $c^\star$, and either one call to a registered tool or \emph{conclude}. Table~\ref{tab:tools} lists the 13 tools.
+
+The search stops when the model concludes, when
+\begin{equation}
+c^\star \ge \theta \;\wedge\; \sigma(v^\star) \ge 2, \qquad \sigma(v) = \big|\{e \in \mathcal{E} : e \text{ supports } v\}\big|,
+\label{eq:stop}
+\end{equation}
+with $\theta = 0.8$, or when the budget runs out: 12 model calls with one held back for the answer, and 120 seconds. A final call returns the root node, class, explanation, cited evidence, confidence, up to three alternatives and the fix location. The code then checks it. The node must exist in $G$ (one correction is allowed), cited evidence must exist, alternatives naming unknown nodes are dropped, late data is always \textsf{external}, and the confidence is capped:
+\begin{equation}
+c' = \begin{cases} \min(c, 0.3) & \text{no evidence cited},\\ \min(c, 0.6) & \sigma(r) < 2,\\ c & \text{otherwise.}\end{cases}
+\label{eq:cap}
+\end{equation}
+A search that runs out of budget is stored as \emph{unresolved} with its best guess marked partial. It is never reported as an answer.
+
+\begin{algorithm}[t]
+\caption{Investigator (bounded lineage-guided search)}
+\label{alg:investigate}
+\footnotesize
+\begin{algorithmic}[1]
+\Require incident $g$, graph $G$, registry $\mathcal{R}$, budget $(B, T)$
+\State $\mathcal{E} \gets$ seed calls (knowledge, checks, lineage, dates)
+\State $Q \gets \emptyset$; $b \gets 0$
+\While{$b < B - 1$ \textbf{and} elapsed $< T$}
+  \State $\textit{step} \gets \mathrm{LLM}(\mathcal{E}, F(r_g, Q), \mathcal{R})$; $b \gets b + 1$
+  \State apply assessment; if it refutes $v$, $Q \gets Q \cup \{v\}$
+  \If{\textit{step} concludes \textbf{or} (\ref{eq:stop}) holds}
+    \State \textbf{break}
+  \EndIf
+  \If{the call was not made before}
+    \State $\mathcal{E} \gets \mathcal{E} \cup \mathcal{R}.\mathrm{run}(\textit{call})$
+  \EndIf
+\EndWhile
+\If{the budget ran out}
+  \State \Return unresolved, with the best hypothesis marked partial
+\EndIf
+\State $\textit{ans} \gets \mathrm{LLM}_{\text{conclude}}(\mathcal{E})$; validate against $G$ and $\mathcal{E}$; cap by (\ref{eq:cap})
+\State \Return \textit{ans}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{table}[t]
+\centering
+\caption{Investigator Tools (All Read-Only, Bounded and Delimited)}
+\label{tab:tools}
+\footnotesize
+\begin{tabular}{@{}L{3.6cm}L{4.6cm}@{}}
+\toprule
+Tool & Returns \\
+\midrule
+\cn{get\_lineage} & Nodes and edges up or downstream, depth 1--6, at most 40 nodes \\
+\cn{get\_data\_dates} & Dates a model holds, rows and blanks per date, file versions \\
+\cn{get\_raw\_schema} & Columns models read that the file lacks, then its header \\
+\cn{compare\_schemas} & Columns added, removed or moved between two dates \\
+\cn{profile\_column} & Null rate, distinct count, min, max, mean on a date \\
+\cn{compare\_profiles} & One column's profile on two dates, with ratios \\
+\cn{sample\_rows} & At most 10 rows for a date or one value \\
+\cn{get\_model\_sql} & Raw and compiled SQL of a model \\
+\cn{get\_test\_failure} & Test definition and failing rows \\
+\cn{get\_ingestion\_log} & Download attempts for a feed and date \\
+\cn{get\_corporate\_actions} & Actions for a symbol within 30 days \\
+\cn{get\_calendar} & Whether a file was expected on a date \\
+\cn{search\_knowledge} & Top runbook sections and past incidents \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The tool set is closed and built in code for each investigation. Arguments are validated against schemas that refuse unknown fields, so the model cannot name a path. Data tools open DuckDB read-only, accept a table or column only if the warehouse catalog lists it by its exact name, bind values as parameters and interrupt any query after 5 seconds. Every output is truncated to 6,000 characters and wrapped in a \cn{<data>} element whose closing tag cannot be forged from inside. Feed text such as a scheme name comes from outside, and text of that kind can carry indirect prompt injection \cite{greshake2023injection}. Delimiting lowers that risk but does not remove it. The stronger guarantees sit in code: the model can only call registered read-only tools, every patch is checked against the path allowlist, and the sandbox gives dbt no credentials. An error (an unknown node, a missing date) comes back as a result the model can read, not as an exception, so the model can try another route.
+
+\subsection{Knowledge Retrieval}
+\label{sec:retrieval}
+Runbooks, one per fault class, are split by section; each chunk repeats the runbook title and section heading so a short instruction still names the fault it belongs to. Chunks are embedded with \cn{bge-small-en-v1.5} (384 dimensions) \cite{xiao2023cpack} and stored in Postgres with an HNSW index \cite{malkov2020hnsw} on cosine distance and a GIN full-text index. A query $q$ runs both searches. The vector side ranks by
+\begin{equation}
+\cos(q, d) = \frac{\mathbf{e}_q \cdot \mathbf{e}_d}{\lVert \mathbf{e}_q \rVert \, \lVert \mathbf{e}_d \rVert},
+\label{eq:cos}
+\end{equation}
+and the text side matches any stemmed query word, since queries are sentences describing a failure. Each side returns 20 candidates and the lists are merged by reciprocal rank fusion \cite{cormack2009rrf}:
+\begin{equation}
+\mathrm{RRF}(d) = \sum_{i \in \{\text{vec}, \text{text}\}} \frac{1}{k + \mathrm{rank}_i(d)}, \qquad k = 60,
+\label{eq:rrf}
+\end{equation}
+where a document absent from a list adds nothing for it. Fusing by rank avoids comparing a cosine distance with a text score on an unrelated scale. Besides the runbooks, the index holds past incidents: every incident with a concluded root cause whose fix a person has approved or rejected is indexed as a short write-up of its failing checks, root-cause node, fix location, the files its patch changed and the decision (Section~\ref{sec:review}). Every document carries a namespace, which keeps benchmark indexes away from live data.
+
+\subsection{Fixer and Sandbox Verification}
+\label{sec:fixer}
+For a root cause with $\ell = \textsf{dbt}$, the Fixer shows a model the files nearest the root in the lineage graph and asks for the complete new content of each file it changes; the diff is computed by the system. Models often get line numbers wrong in unified diffs, and a diff computed from two texts always applies. Before any build, the patch must touch only existing \cn{.sql} files under \cn{dbt/models} or \cn{dbt/macros} or \cn{.yml} files under \cn{dbt/models}, only files the model was shown, at most 4 files and 120 changed lines. A file too long to show whole is not shown at all, so the model cannot rewrite a part it never saw. An answer that breaks these rules is returned once with the reason, before any build is spent on it. The prompt is fitted to a budget of 6,000 estimated tokens by leaving out the files furthest from the root cause first and shortening the failure output last; without it, a retry carrying the sandbox output was refused by a free tier for exceeding its minute.
+
+Fig.~\ref{fig:sandbox} shows verification. The sandbox creates a git worktree from \cn{HEAD}, copies the warehouse twice, and runs \texttt{dbt build} on the root's table and everything downstream, once without and once with the patch. dbt receives a fixed \cn{PATH}, no inherited environment and a local target only, so a model-written macro sees no credential and production is unreachable. Let $F_0$ and $P_0$ be the nodes that fail and pass before the patch, and $F_1$ the nodes that fail after it, where a node that disappears counts as failing. The patch passes iff
+\begin{equation}
+F_0 \neq \emptyset \;\wedge\; F_0 \cap F_1 = \emptyset \;\wedge\; P_0 \cap F_1 = \emptyset .
+\label{eq:verify}
+\end{equation}
+The first condition rejects a patch for a build that never failed. The second requires every failing node to be fixed, and counting a deleted test as failing stops a patch from passing by removing its check. The third forbids regressions. A failed attempt is sent back with the sandbox output, up to two attempts. A root cause outside dbt (a changed URL, a file that never arrived) produces a suggestion with the component to change, a sketch and a test plan, which is filed as a GitHub issue. The model writing it sees the diagnosis and evidence but no repository files, so it can advise and cannot write code that would be run.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+  b/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.8cm, text width=2.0cm, fill=white},
+  arr/.style={-{Stealth[length=1.8mm]}, thick}
+]
+\node[b, fill=gray!12] (head) at (0,0) {Worktree at\\\texttt{HEAD}};
+\node[b, fill=orange!10] (pat) at (0,-1.5) {Worktree +\\patch $\pi$};
+\node[b, fill=blue!6] (w0) at (2.7,0) {Warehouse\\copy A};
+\node[b, fill=blue!6] (w1) at (2.7,-1.5) {Warehouse\\copy B};
+\node[b] (b0) at (5.4,0) {\texttt{dbt build}\\root$+$};
+\node[b] (b1) at (5.4,-1.5) {\texttt{dbt build}\\root$+$};
+\node[b, fill=green!10, text width=2.4cm] (cmp) at (8.9,-0.75) {Compare statuses\\$F_0, P_0$ vs.\ $F_1$\\rule (\ref{eq:verify})};
+\draw[arr] (head) -- (w0); \draw[arr] (pat) -- (w1);
+\draw[arr] (w0) -- (b0); \draw[arr] (w1) -- (b1);
+\draw[arr] (b0.east) -- node[above right, font=\scriptsize, pos=0.35] {$F_0, P_0$} (cmp.north west);
+\draw[arr] (b1.east) -- node[below right, font=\scriptsize, pos=0.35] {$F_1$} (cmp.south west);
+\end{tikzpicture}}
+\caption{Sandbox verification. The unpatched and patched project are each built against their own copy of the warehouse, so the before-run uses the same data, code and dbt version as the after-run. The verdict compares node statuses with rule~(\ref{eq:verify}). dbt runs with a fixed \texttt{PATH}, an empty environment and a local target only, and every attempt is stored with its verdict.}
+\label{fig:sandbox}
+\end{figure}
+
+\subsection{LLM Layer}
+\label{sec:llm}
+Agents never name a provider. They send a prompt identifier and a tier (standard or light) to one client that calls the providers in a configured order, Gemini first and Groq as fallback by default, over HTTP at temperature 0. A token bucket per provider with capacity $\beta = 1$ and refill rate $\lambda = \mathrm{RPM}/60$ spaces calls evenly:
+\begin{equation}
+\begin{gathered}
+\tau(t) = \min\big(\beta,\; \tau(t') + \lambda (t - t')\big),\\
+w = \frac{1 - \tau(t)}{\lambda} \quad \text{if } \tau(t) < 1,
+\end{gathered}
+\label{eq:bucket}
+\end{equation}
+where $t'$ is the previous update and $w$ the wait before the call. Free tiers also cap tokens per minute (8,000 on Groq's), so the client keeps a sliding minute of the tokens each provider reports and estimates the request about to be sent at 3.5 characters per token, plus 1,000 for a reply with no cap. A request larger than a provider's minute goes to the next provider unsent; one the current minute has no room for goes to the next provider at once, or waits when there is none. Server errors and timeouts are retried on the same provider up to three times with delays $2 \cdot 2^{i}$ seconds, $i = 0, 1$, but no retry starts if it would pass a 60-second deadline for the call, and each attempt times out after 30 seconds. A rate-limit refusal skips the retries and goes straight to the next provider; with no other provider, the client waits for the time the provider asks. A provider that failed all attempts is moved to the back of the order for 60 seconds. These bounds were added after a rehearsal in which one call held an investigation for about 4.5 minutes. Structured answers are validated against a schema and sent back once with the error if invalid. Prompts are versioned files whose SHA-256 is locked in the repository; each agent run records the prompt hashes and model identifiers it used.
+
+\subsection{Human Review and Safeguards}
+\label{sec:review}
+Pull requests and issues are opened by a dedicated GitHub App on a branch named after the incident. The App cannot merge. An approver signs in to the dashboard with GitHub; approval submits a review and a squash merge with the approver's own token, so the merge is attributable to a person. A rejection closes the pull request with a required reason. The database enforces the incident lifecycle in Fig.~\ref{fig:lifecycle}: a patch cannot be marked verified or published without a stored sandbox result, a rejection without a reason is refused, and only one decision can be recorded per fix. There is no auto-merge path in the code, behind a flag or otherwise.
+
+A healing run does not pause for the review. It ends once its pull requests and issues are open, and the next run begins with a learning step that indexes every incident decided since, so a decision reaches retrieval before the next investigation. A rejection is indexed with its reason, because it tells a later investigation that a diagnosis or patch was not accepted and why; the reviewer's login is left out, since the index is not a record of people. A merge or close made directly on GitHub is reconciled into the database when the incident is next read and is learned the same way. Pausing the run instead would need a checkpoint holding nothing the database does not already hold, and a resume for each of the several pull requests one run can open. The benchmark's index has no learning step and holds the seed split only.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+  s/.style={draw, rounded corners=6pt, font=\scriptsize\ttfamily, inner sep=3pt, fill=white},
+  arr/.style={-{Stealth[length=1.6mm]}, thick},
+  l/.style={font=\tiny, inner sep=1pt}
+]
+\node[s] (det) at (0,0) {detected};
+\node[s] (inv) at (2.3,0) {investigating};
+\node[s, fill=green!10] (fp) at (5.2,1.3) {fix\_proposed};
+\node[s] (sf) at (5.2,0.45) {suggestion\_filed};
+\node[s] (fu) at (5.2,-0.4) {fix\_unverified};
+\node[s] (un) at (5.2,-1.25) {unresolved};
+\node[s, fill=green!10] (ap) at (8.0,1.75) {approved};
+\node[s, fill=red!8] (rj) at (8.0,0.85) {rejected};
+\node[s, fill=gray!15] (rs) at (10.2,0) {resolved};
+\draw[arr] (det) -- (inv);
+\draw[arr] (inv) -- node[l, above, sloped] {verified patch} (fp.west);
+\draw[arr] (inv) -- (sf.west);
+\draw[arr] (inv) -- (fu.west);
+\draw[arr] (inv) -- node[l, below, sloped] {budget out} (un.west);
+\draw[arr] (fp) -- node[l, above, sloped] {approve} (ap.west);
+\draw[arr] (fp) -- node[l, below, sloped] {reject} (rj.west);
+\draw[arr] (ap.east) -- node[l, above, sloped] {next run passes} (rs);
+\draw[arr] (rj.east) -- (rs);
+\draw[arr] (sf.east) -- (rs);
+\draw[arr] (fu.east) -- (rs);
+\draw[arr] (un.east) -- node[l, below, sloped] {fixed by hand} (rs);
+\end{tikzpicture}}
+\caption{Incident lifecycle. Only a person moves an incident out of \texttt{fix\_proposed}. Every path to \texttt{resolved} other than approval is a manual fix, and the database refuses transitions the figure does not show.}
+\label{fig:lifecycle}
+\end{figure}
+
+\section{Benchmark Design}
+\label{sec:benchmark}
+
+\subsection{Fault Corpus}
+Each fault is a YAML specification: feed, dataset, trade date, split, seed, an injection and the expected root cause and fix location. The loader rejects a specification whose injection disagrees with its class, or a late-data fault whose fix is placed in dbt. Injections are pure functions from file bytes to damaged bytes, or to nothing for a withheld file. The damaged row is picked from a hash of the seed, so a specification yields the same bytes on any machine. For NSE the engine rewrites the CSV inside the zip with fixed zip metadata, so even the archive bytes are reproducible.
+
+\begin{table}[t]
+\centering
+\caption{Fault Corpus: 7 Cases per Feed and Class (2 Seed, 5 Test)}
+\label{tab:corpus}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l L{2.55cm} ccc@{}}
+\toprule
+Class & Injection & AMFI & NSE & FBIL \\
+\midrule
+Schema drift & rename one column & 7 & 7 & 7 \\
+Nulls & blank one value & 7 & 7 & 7 \\
+Duplicates & repeat one row & 7 & 7 & 7 \\
+Unit change & scale a column by $10$ to $10^{4}$ & 7 & 7 & 7 \\
+Late data & stale date\,/\,withheld file & 3\,/\,4 & 3\,/\,4 & 3\,/\,4 \\
+\midrule
+Cases & & 35 & 35 & 35 \\
+\quad seed\,/\,test & & 10/25 & 10/25 & 10/25 \\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize All feeds: 105 cases, 30 seed and 75 test.}
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:corpus} shows the corpus. The 105 cases cover five fault classes in three feeds, seven per cell, two in the seed split and five in the test split. Dates are drawn from a hash of the case's slot between January 2024 and October 2026, only on days the feed publishes, and never between 1 and 15 July 2024, which belong to the held-out replay. A withheld FBIL file is visible only through FBIL's own calendar (Section~\ref{sec:monitors}), so FBIL's case dates are taken only from weekdays with a published rate and ten published days before them.
+
+\subsection{Held-Out Replay of the July 2024 Change}
+Two further cases replay Monday 8 July 2024, the first day NSE served only UDiFF. The replay needs a pipeline that still reads the old layout and old-format history to run it on. A converter produces old-format files from UDiFF ones; on 5 July 2024, the last day both formats were served, its output is byte-identical to NSE's real file (2,775 rows). A scratch copy of the dbt project with an old-format bronze model reads that history, and on 8 July it receives the real UDiFF file. One case is the missing old-URL file (late data, fixed outside dbt). The other is the new layout reaching the old model (schema drift, fixed in dbt); twelve old columns vanish together, so any of them is accepted. The replay is scored separately and never indexed.
+
+\subsection{Runner and Systems}
+For each fault the runner builds one sandbox: it copies each feed's newest 15 stored files up to the fault date, injects the fault into the copy of the fault-date file, stages it and runs \texttt{dbt build}. NSE serves only the current security master, and its capture began on 29 July 2026, so a scenario takes the newest master on or before the fault date and otherwise the earliest one after it; silver flags the symbols it cannot match instead of dropping them, as the live pipeline does. Without this, nearly every scenario failed in the master's bronze model before any system saw the injected fault. All systems receive the same scenario. Results are stored one file per fault and system with a manifest of the lockfile hash, model identifiers and prompt versions, so an interrupted run resumes and a rerun is auditable.
+
+\begin{table}[t]
+\centering
+\caption{Information Available to Each System}
+\label{tab:systems}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{2.85cm}ccc@{}}
+\toprule
+Input & Rule-based & Plain LLM & LineageHeal \\
+\midrule
+Failing signals & most serious & most serious & all \\
+dbt manifest (SQL, dependencies) & \checkmark & one model & \checkmark \\
+Column-level lineage graph & -- & -- & \checkmark \\
+Raw file headers & two lines & -- & via tool \\
+Warehouse queries & -- & -- & via tools \\
+Runbooks, seed incidents & -- & -- & \checkmark \\
+LLM client and models & n/a & shared & shared \\
+Patch attempts (feedback) & 1 (template) & 1 (none) & 2 (sandbox) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:systems} lists what each system sees. The rule-based baseline walks the manifest's model dependencies up to the nearest raw source and ranks that source's columns by token overlap with the failing column, counting a multi-word name's initials so that \cn{nav\_inr} matches \cn{Net Asset Value}. Its only patch template handles a header in which exactly one column was removed and one added. The plain-LLM baseline uses the same client and models as LineageHeal and receives the failing signal and the failing model's SQL; if it places the fix in dbt it gets one call to patch that one file. Both baselines are weaker than LineageHeal only in what LineageHeal adds (lineage, tools and retrieval), which is the comparison we want to measure. LineageHeal retrieves from an index built once per run from the runbooks and the 30 seed faults, each written up as a resolved incident from the symptoms its own sandbox produced; the builder refuses any test case. Each fault then gets its own SQLite copy of that index and its own raw zone and warehouse, so no fault can read what another wrote, and nothing live is reachable.
+
+\subsection{Metrics}
+Let $N$ be the number of test faults whose scenario could be built. A scenario that cannot be built (missing history) is excluded for every system; a system that crashes counts as a miss. With ranked list $R_i$ and accepted set $\mathcal{A}_i$ for fault $i$,
+\begin{equation}
+\mathrm{Acc@}k = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}\big[\exists j \le k : R_i[j] \in \mathcal{A}_i\big], \quad k \in \{1, 3\},
+\label{eq:acc}
+\end{equation}
+and fix-location accuracy is $\frac{1}{N}\sum_i \mathbf{1}[\hat{\ell}_i = \ell_i]$. For patches,
+\begin{equation}
+\begin{aligned}
+\mathrm{PassRate} &= \frac{|\{\pi \text{ passing}\}|}{|\{\pi \text{ produced}\}|},\\
+\mathrm{Coverage} &= \frac{|\{i : \ell_i = \textsf{dbt},\ \pi_i \text{ passing}\}|}{|\{i : \ell_i = \textsf{dbt}\}|} .
+\end{aligned}
+\label{eq:patch}
+\end{equation}
+The pass rate alone would reward a system that proposes few patches, so coverage is reported beside it. Time to fix is $T_i = t^\mathrm{sys}_i + t^\mathrm{sb}_i$, the system's own seconds plus sandbox seconds, excluding scenario construction. We report the median and the nearest-rank 90th percentile $T_{(\lceil 0.9 N \rceil)}$. With about 15 test faults per class, a bare percentage overstates what a gap means, so every rate $\hat{p} = x/n$ carries the Wilson 95\% interval \cite{wilson1927,brown2001interval}:
+\begin{equation}
+\frac{\hat{p} + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \pm \frac{z}{1 + \frac{z^2}{n}} \sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}, \quad z = 1.96 .
+\label{eq:wilson}
+\end{equation}
+A difference between systems is called beyond chance only when the intervals do not overlap, a conservative criterion.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Implementation}
+The package has about 23,000 lines of Python, 1,800 lines of SQL in dbt models, tests and macros, and 4,800 lines of TypeScript in the dashboard, whose tests add 3,200; the Python tests add about 29,000 lines. It runs on Python~3.12 with dbt Core~1.12.6, dbt-duckdb~1.11.0, DuckDB~1.5.6, sqlglot~30.23.0, LangGraph~1.2.24 and fastembed~0.9.1, and is released under the MIT license. The suite has 1,951 unit tests that run without network or model access (a scripted fake replaces the model), 23 integration tests against Postgres, and the 275 data tests of Table~\ref{tab:checks}, which also run in CI on fixture data. All results below come from local runs on one laptop with free-tier model quotas.
+
+\subsection{Monitors on Real Data}
+\label{sec:real}
+Fig.~\ref{fig:monitor} applies the calendar-aware volume rule (\ref{eq:kind})--(\ref{eq:anomaly}) to the 91 AMFI reports stored from 24 July to 22 October 2026. Business days stay within $\pm 1.2$\% of their baseline with one exception. Non-business days alternate around $-7$\% (Saturdays) and $+18$\% (Sundays), because AMFI publishes about 600 schemes on Saturday and 700 on Sunday; this spread is why AMFI's tolerance is 0.35. The Dussehra holiday on Tuesday 20 October 2026 had 714 schemes. A weekday-versus-weekend rule compares it with business days and reports $-92$\%, which failed the build on a healthy file in our first version. With the calendar it is compared with other non-business days and deviates by $+9$\%.
+
+The exception is Wednesday 26 August 2026: AMFI published a single version of the report with 5,761 schemes, 33.4\% below the business-day baseline. This sits just inside the 35\% tolerance and was not flagged. We could not establish whether that report was incomplete. It shows the cost of a tolerance wide enough for weekend variation.
+
+The 13-week window understates what a longer history holds. We ran each monitor's compiled SQL over all 1,065 AMFI reports and 723 NSE trading days from January 2024 to November 2026, judging every date rather than the latest three. The NSE monitors flag one date, the Muhurat session of 8 November 2026. The AMFI volume monitor flags 26 healthy reports, and the median-NAV monitor 20, mostly the same dates. Thirteen are month ends on which NSE was closed, when AMFI publishes two to thirteen times as many schemes as on other closed days (8,708 on 31 March 2026, a market holiday, against a baseline of 805). Eleven are bank holidays on which NSE traded and AMFI published 35 to 43\% fewer schemes, such as 1 April. Two are weekday Muhurat sessions in 2024 and 2025, which the NSE calendar does not list because a file was published, and on which AMFI published a weekend-sized report. Since only the latest three dates are judged, each fires once in the live pipeline. In the benchmark it matters more, because a scenario holds every feed's latest 15 files up to the fault date: on clean data, 9 of the 105 scenarios (6 in the test split) fail an AMFI monitor whatever their fault. These are corrected before the full run.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5.0cm,
+  xlabel={Days since 24 July 2026}, ylabel={Deviation $\delta_t$ (\%)},
+  xmin=0, xmax=92, ymin=-42, ymax=26,
+  ytick={-35,-20,0,20}, grid=major, grid style={gray!20},
+  legend style={font=\scriptsize, at={(0.5,1.03)}, anchor=south, legend columns=2, draw=none},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}
+]
+\addplot[only marks, mark=*, mark size=1.2pt, blue!70!black] coordinates {
+(7,0.00) (10,-0.20) (11,0.08) (12,0.14) (13,0.28) (14,0.24) (17,-0.03) (18,0.18) (19,0.37) (20,0.39) (21,0.33) (24,0.30) (25,0.32) (26,0.26) (27,0.20) (28,0.02) (31,0.04) (32,-0.01) (33,-33.43) (34,0.09) (35,0.23) (38,-0.16) (39,0.30) (40,0.48) (41,0.49) (42,0.53) (45,-1.19) (46,0.52) (47,0.44) (48,0.34) (49,0.24) (53,0.07) (54,0.13) (55,0.11) (56,0.07) (59,0.05) (60,0.12) (61,0.13) (62,0.22) (63,0.14) (66,0.25) (67,0.28) (68,0.26) (69,-0.27) (73,0.03) (74,-0.05) (75,-0.07) (76,0.09) (77,-0.02) (80,-0.64) (81,0.13) (82,0.14) (83,0.13) (84,0.27) (87,0.03) (89,0.29) (90,0.11)};
+\addlegendentry{Business day}
+\addplot[only marks, mark=triangle*, mark size=1.8pt, orange!80!black] coordinates {
+(16,18.12) (22,-7.85) (23,18.06) (29,-7.84) (30,18.03) (36,-8.22) (37,8.38) (43,-6.73) (44,9.18) (50,-6.92) (51,-6.82) (52,17.50) (57,-7.19) (58,17.57) (64,-6.88) (65,17.71) (70,-6.65) (71,-0.17) (72,17.41) (78,0.00) (79,17.48) (85,-7.87) (86,17.48) (88,9.01)};
+\addlegendentry{Weekend or holiday}
+\addplot[red, dashed, thick, domain=0:92] {35};
+\addplot[red, dashed, thick, domain=0:92] {-35};
+\node[font=\tiny, anchor=west] at (axis cs:35,-33.4) {26 Aug: $-33.4$\%};
+\node[font=\tiny, anchor=south] at (axis cs:84,10.5) {Dussehra};
+\node[font=\tiny, red, anchor=south east] at (axis cs:92,-35) {$-\tau$};
+\end{axis}
+\end{tikzpicture}
+\caption{Calendar-aware volume monitor on 91 real AMFI reports. Each point is a date's deviation from the median of the previous ten dates of its own kind (\ref{eq:baseline}); dates with fewer than five predecessors of their kind are not judged and not plotted. Dashed lines mark the tolerance $\tau = 0.35$. The Sunday/Saturday zigzag explains the wide tolerance; the 26 August point is a real near-miss.}
+\label{fig:monitor}
+\end{figure}
+
+Table~\ref{tab:calib} collects other measurements that set thresholds or exposed faults in our own design.
+
+\begin{table}[t]
+\centering
+\caption{Calibration and Findings on Real Data}
+\label{tab:calib}
+\footnotesize
+\begin{tabular}{@{}L{3.3cm}L{4.75cm}@{}}
+\toprule
+Measurement & Result \\
+\midrule
+Latest-day monitor deviation & NSE rows $+1.3$\%, median close $-0.1$\%, AMFI rows $+0.1$\%, median NAV $+1.4$\% (tolerances 20--35\%) \\
+FX one-step moves, 701 days & USD, GBP, EUR $\le 2.1$\%; JPY $\le 4.8$\% \\
+Elementary volume monitor & Halved file scored $z = -0.4$, not flagged \\
+UDiFF header variants (2024) & 316,322 rows read as null without padding; caught by \cn{not\_null} \\
+NSE previous close & Scale rule failed 128 rows on 89 dates; 0 against the own close and observed splits \\
+Unlisted unit splits & 36 ETF and SME days; 51 fund schemes, 6 on one day \\
+Par value vs.\ face value & 287 of 288 same-day actions agree; 1 states a later split's value \\
+Corporate actions & 6,697 actions, 12 unclassified; 140 listed twice \\
+AMFI \cn{N.A.} NAVs & 4 schemes on one day \\
+Split adjustment (one stock) & Return $-80.47$\% restated to $-2.33$\% \\
+Price range rule & 217 of 2.24M rows on 119 days, at most 0.3\% of a file \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The first row confirms the monitors are quiet on healthy data: on the latest real day, 30 November 2026, every deviation was at least 14 times smaller than its tolerance. The FX and Elementary rows are discussed below. The other rows record what real data exposed in our own design. NSE's UDiFF files from January to 20 June 2024 have a header one field longer than their rows; read without padding, DuckDB returned every column of those 117 files as null, and only the bronze \cn{not\_null} tests noticed. NSE's own previous close, the first basis of the price checks, made the scale rule fail on 89 healthy dates (Section~\ref{sec:monitors}); measured against the instrument's own close, the 36 moves that remain are all unit splits of ETFs and SME stocks that no feed lists, and 51 fund schemes split their units the same way, six of them tenfold on 13 May 2024. NSE's security master gives par value in paise while corporate actions give face value in rupees; a cross-feed check compares the two on each action's ex-date. The master has no history before 29 July 2026, when its daily capture began, so 288 actions can be compared; 287 agree, and none would if one feed switched unit, a fault that no single-feed check can see. The remaining one is a dividend fetched after the company's later split, because NSE states face value as of the download rather than the ex-date; the check excuses exactly that case. Of 6,697 actions the parser left 12 unclassified (capital reductions, redemptions and similar), and 140 were listed twice with different date fields and are merged in silver. The parser's output restated one stock's split-day return from $-80.47$\% to $-2.33$\% through (\ref{eq:adjust}). AMFI wrote \cn{N.A.} as the NAV of four schemes on 14 October 2024; bronze reads that exact text as a statement that there is no NAV, so the scheme has no row that day, while any other text still fails. Finally, the rule that a close lies between the day's low and high was broken by 217 of 2.24 million rows on 119 days, genuine NSE records, at most 0.3\% of any file. A per-row rule would have failed 119 builds, so the rule fails only when more than 0.5\% of a file's rows break it.
+
+The third row compares our monitor with Elementary's. Elementary's default volume monitor treats each calendar day as a bucket, so weekends enter the training window as zero rows. On a synthetic 80-day history with the last day halved, the window had mean 2,511 and standard deviation 1,723, so the halved day scored
+\begin{equation}
+z = \frac{x_t - \mu}{\sigma} \approx -0.4,
+\label{eq:z}
+\end{equation}
+far from any alarm. Comparing each date only with dates of its own kind, as in (\ref{eq:baseline}), removes the zero buckets.
+
+Fig.~\ref{fig:fx} shows why the FX failure limit is 20\%. Over 701 published days, the largest one-step move was 4.8\% (the yen), and the largest move between any two dates grows with the gap between them, reaching 16.0\% within 92 days and 23.5\% within a year. A 20\% limit therefore never fails on genuine data unless a feed misses about a year of days, while a hundredfold unit error, or a dollar column showing the pound ($+22$\% to $+39$\%), always fails. A dollar--euro swap moves the rate by only 2\% to 20\% and may only warn; we report this as a known blind spot.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=\columnwidth, height=4.4cm, bar width=14pt,
+  symbolic x coords={1 step,7 d,31 d,92 d,366 d},
+  xtick=data, ymin=0, ymax=27,
+  ylabel={Largest move (\%)}, xlabel={Gap between the two dates},
+  nodes near coords, nodes near coords style={font=\tiny},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  enlarge x limits=0.15
+]
+\addplot[fill=blue!35] coordinates {(1 step,4.8) (7 d,8.8) (31 d,13.9) (92 d,16.0) (366 d,23.5)};
+\draw[red, dashed, thick] ({rel axis cs:0,0}|-{axis cs:1 step,20}) -- ({rel axis cs:1,0}|-{axis cs:1 step,20}) node[pos=0.03, above, font=\tiny, anchor=south west] {fail 20\%};
+\draw[orange, dashed, thick] ({rel axis cs:0,0}|-{axis cs:1 step,3}) -- ({rel axis cs:1,0}|-{axis cs:1 step,3}) node[pos=0.03, above, font=\tiny, anchor=south west] {warn 3\%};
+\end{axis}
+\end{tikzpicture}
+\caption{Largest genuine change of any FBIL rate between two published dates, by the gap between them (701 days, January 2024 to November 2026). The failure limit sits above every gap shorter than about a year.}
+\label{fig:fx}
+\end{figure}
+
+\subsection{Live Diagnosis Runs}
+\label{sec:live}
+Before the full benchmark we ran the complete system six times on one realistic fault: AMFI's NAV column renamed from \cn{Net Asset Value} to \cn{NAV} in the day's report. The correct answer is the raw column, schema drift, fixable in dbt. Every run used one provider, Groq's free tier with the model \cn{openai/gpt-oss-120b} at temperature 0 (no Gemini key was configured, so there was no fallback), and published nothing. Run 1 made six model calls; the other runs' call counts were not recorded. Table~\ref{tab:live} and Fig.~\ref{fig:live} summarize the runs.
+
+\begin{table}[t]
+\centering
+\caption{Six Live Runs on a Renamed AMFI Column}
+\label{tab:live}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}c L{1.55cm} L{2.35cm} L{1.75cm} r@{}}
+\toprule
+Run & Grounding & Diagnosis (confidence) & Patch & Time (s) \\
+\midrule
+1 & prompt v1 & late data, external (0.60) & -- & 93 \\
+2 & + dates, v2 & blank values, external & -- & 39 \\
+3 & + dates, v2 & schema drift, dbt (0.90) & rejected; retry refused & 213 \\
+4--6 & + missing columns, v3 & schema drift, dbt (0.60, 0.88, 0.60) & 2 passed; 1 blocked by quota & 43--147 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, width=\columnwidth, height=4.6cm, bar width=7pt,
+  xmin=0, xmax=290, xlabel={Wall time, diagnosis and fix (s)},
+  ytick={1,2,3,4,5,6}, yticklabels={R1 (v1),R2 (v2),R3 (v2),R4 (v3),R5 (v3),R6 (v3)},
+  y dir=reverse, ymin=0.4, ymax=6.6,
+  tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  legend style={font=\tiny, at={(0.98,0.04)}, anchor=south east}
+]
+\addplot[fill=red!45, draw=red!60!black, bar shift=0pt] coordinates {(93,1) (39,2)};
+\addlegendentry{Wrong diagnosis}
+\addplot[fill=green!45, draw=green!40!black, bar shift=0pt] coordinates {(213,3) (123,4) (147,5) (43,6)};
+\addlegendentry{Correct diagnosis}
+\node[font=\tiny, anchor=west] at (axis cs:215,3) {patch rejected};
+\node[font=\tiny, anchor=west] at (axis cs:125,4) {verified};
+\node[font=\tiny, anchor=west] at (axis cs:149,5) {verified};
+\node[font=\tiny, anchor=west] at (axis cs:45,6) {no patch (quota)};
+\end{axis}
+\end{tikzpicture}
+\caption{Wall time and outcome of the six live runs. Runs 4--6 are listed in the order of their outcomes, not their start times; the mapping of the three confidences (0.60, 0.88, 0.60) to runs was not recorded.}
+\label{fig:live}
+\end{figure}
+
+Run 1 used the first step prompt, which held no dates. The model asked the ingestion log and the raw-file tool about 29 November 2023, a date it invented, found no file and concluded late data. Nothing in the evidence was wrong; the model filled a gap in its input with a guess. We added the date lookup to the seed calls and told the prompt to use only dates found in the evidence. Runs 2 and 3 used real dates. Run 2 still failed: it had seen the lineage edge from \cn{Net Asset Value} and a header holding \cn{NAV}, and it concluded that the values were blank. Run 3 compared two days' headers and found the rename, but its patch only replaced the column name. The sandbox rejected it, correctly, because older files still use the old name and their \cn{not\_null} check failed. The retry, with the failure output added, was 8,179 tokens against Groq's free limit of 8,000 per minute and was refused.
+
+The second change moved the comparison out of the model: \cn{get\_raw\_schema} now lists the columns that some model reads from the file and the header lacks, computed from the lineage graph. On the 862 stored AMFI and NSE days it lists nothing, so it raises no false alarm on healthy data. In runs 4--6 all three diagnoses were correct. Two first patches read both names with \cn{coalesce}, passed the sandbox and finished in 123 and 147 seconds. In the third the free-tier quota refused the Fixer's request.
+
+These runs are a case study, not an accuracy estimate. They cover one fault. The prompt version and a tool changed between the groups, and the tool's description gained a warning after the first of runs 4--6, so the effect of each change cannot be separated from the others or from run-to-run variation. Comparing one correct run of three with three of three, the one-sided Fisher exact test gives $p = 0.20$: the difference could be chance. Still, the runs show two things. A model with the right facts in front of it can still fail to combine them, so a comparison that can be computed should be computed. And the sandbox rejected a plausible but incomplete patch that a reviewer might have approved.
+
+\subsection{Benchmark Results}
+\label{sec:benchres}
+Table~\ref{tab:bench} is filled by the scoring code from the stored results of the full run. At the time of writing that run had not been made. The runner never downloads, so every feed was first backfilled from January 2024 to November 2026. That history exposed checks that fail on healthy data, which would make a scenario fail whatever its fault: the price scale rule, now corrected (Section~\ref{sec:monitors}), and AMFI's monitors on month ends and bank holidays, which are being corrected (Section~\ref{sec:real}). And three systems over 75 faults need more model calls than the free tier allows in a day, so the run is spread over several days and resumed. The per-class breakdown, the held-out cases and the costs come from the same report. We do not draw conclusions about the comparison until it is filled.
+
+\begin{table}[t]
+\centering
+\caption{Benchmark Results on the 75 Test Faults (Wilson 95\% Intervals). Cells Marked TBD Are Produced by the Scoring Code From the Full Run, Which Is Pending}
+\label{tab:bench}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Rule-based & Plain LLM & LineageHeal \\
+\midrule
+Acc@1 & \TBD & \TBD & \TBD \\
+Acc@3 & \TBD & \TBD & \TBD \\
+Fix location & \TBD & \TBD & \TBD \\
+Patch pass rate & \TBD & \TBD & \TBD \\
+Patch coverage & \TBD & \TBD & \TBD \\
+Median / p90 time (s) & \TBD & \TBD & \TBD \\
+LLM calls per fault & 0 & \TBD & \TBD \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Lessons}
+Three design choices held up. First, deterministic grouping and fingerprinting meant that rerunning detection never opened a duplicate incident or spent a model call on a known cause. Second, every limit we asked a model to respect, we also enforced in code: the call budget, the confidence caps, the path allowlist and the patch size. Third, the sandbox rule (\ref{eq:verify}) caught a wrong patch in a live run.
+
+Two things surprised us. Grounding mattered more than prompting: neither failed run was fixed by asking the model to reason harder, but each was fixed by putting a missing fact (a real date, a computed column difference) in its evidence. And the cheapest bugs to miss were in the lineage itself. A \cn{SELECT *} over a file had disconnected every NSE and FBIL raw column from the graph without any error, and only an audit of the benchmark's ground truth found it. Finally, a check that judges only the latest dates hides its false alarms: each fires once and is gone. Running every check over every stored date was the cheapest way to find them, and it found three that would have failed benchmark scenarios on healthy data.
+
+\subsection{Threats to Validity}
+\emph{Internal.} The faults are injected, one per case, and real incidents can combine causes. The live runs use one fault and one provider. Model answers vary between runs even at temperature 0. A scenario must fail only because of its fault, so the monitors are run on every scenario's clean files before the run; checks that fail there are corrected rather than the cases moved, since moving cases would hide a fault the live pipeline also has.
+\emph{External.} Three Indian feeds and one dbt project of 16 models are a small world; deeper or wider projects would stress the six-edge grouping depth and the frontier size.
+\emph{Construct.} A root cause is scored as a lineage node. For a layout change the accepted set holds all vanished columns, which is generous, while a diagnosis naming the right file but the wrong column counts as wrong. LineageHeal may make two patch attempts with sandbox feedback, the plain-LLM baseline one without, so its patch rate mixes better diagnosis with more attempts. Each stored result records how many attempts its patch took, so a first-attempt pass rate can be reported beside it.
+\emph{Attribution.} The benchmark compares whole systems. It contains no ablation that removes lineage, tools or retrieval from LineageHeal one at a time, so a gain over the baselines cannot be assigned to one component. Such ablations are planned and need about three times the model quota of one run.
+
+\subsection{Limitations}
+The two-kind calendar is coarse. Saturdays and Sundays form two clusters inside the non-business kind (Fig.~\ref{fig:monitor}), which forces AMFI's wide tolerance and let a 33\% short report pass. AMFI also follows bank holidays and month ends that the exchange calendar does not describe (Section~\ref{sec:real}), so a calendar of AMFI's own is needed, as FBIL has. Giving each weekday its own kind would allow a tighter tolerance, at the cost of five times fewer history points per kind and a longer warm-up. Failures on two columns of one file become a single incident rooted at the file even when their causes differ. A null check cannot tell missing values from a renamed column, so the rules call it nulls and leave the distinction to the Investigator. The FX check misses a dollar--euro swap. OpenLineage capture is not yet built. The live knowledge index holds runbooks and the incidents people have decided so far, of which there are few; the benchmark's index holds runbooks and seed faults only.
+
+\subsection{Ethics and Data Use}
+The loaders fetch public files only, wait at least three seconds between requests and never ask again for a file already stored. The AMFI and FBIL loaders name the project in their User-Agent. NSE's servers reset connections from a client that does so, so the NSE loaders send a browser-like User-Agent, as is common practice for that site; this is a disclosure, not a recommendation. The FBIL loader stops a backfill at the first refusal instead of retrying. Files are kept exactly as published. The FBIL rates come from the Reserve Bank of India's archive, whose policy allows accurate reproduction with acknowledgement, and RBI is credited as the source. No feed contains personal data.
+
+\section{Conclusion}
+LineageHeal is an attempt to give an LLM agent real work in a data pipeline while keeping it on a short leash. Column-level lineage tells it where to look, a closed tool set limits what it can do, and a sandbox decides whether its patch works; a person decides whether it ships. Our evidence so far is a working system, calibration on real feeds and a small live case study, and the case study suggests that the main lever is what the agent is shown, not how it is asked. The next steps are a calendar of AMFI's own, so that its monitors stop failing on month ends and bank holidays, the full benchmark run, and ablations that remove lineage, tools and retrieval one at a time.
+
+\section*{Acknowledgment}
+The authors thank ... . [Disclosure required by IEEE policy: state here whether and how AI tools were used in writing this article, e.g., ``An AI assistant was used to help draft and edit sections of this manuscript; the authors reviewed and are responsible for all content.'']
+
+\section*{Data and Code Availability}
+The source code, fault specifications and scoring scripts are available at [repository URL]. Raw feed files are not redistributed; they can be downloaded from the publishers with the included loaders. FBIL rates are obtained from the Reserve Bank of India's reference rate archive, which is acknowledged as the source.
+
+\begin{thebibliography}{99}
+
+\bibitem{schelter2018deequ}
+S.~Schelter, D.~Lange, P.~Schmidt, M.~Celikel, F.~Biessmann, and A.~Grafberger, ``Automating large-scale data quality verification,'' \emph{Proc. VLDB Endow.}, vol.~11, no.~12, pp.~1781--1794, 2018.
+
+\bibitem{breck2019validation}
+E.~Breck, N.~Polyzotis, S.~Roy, S.~E.~Whang, and M.~Zinkevich, ``Data validation for machine learning,'' in \emph{Proc. Conf. Mach. Learn. Syst. (SysML)}, 2019.
+
+\bibitem{montecarlo2023}
+Monte Carlo Data and Wakefield Research, ``The state of data quality,'' Industry survey report, 2023.
+
+\bibitem{ahmed2023recommending}
+T.~Ahmed, S.~Ghosh, C.~Bansal, T.~Zimmermann, X.~Zhang, and S.~Rajmohan, ``Recommending root-cause and mitigation steps for cloud incidents using large language models,'' in \emph{Proc. IEEE/ACM 45th Int. Conf. Softw. Eng. (ICSE)}, 2023, pp.~1737--1749.
+
+\bibitem{chen2024rcacopilot}
+Y.~Chen \emph{et al.}, ``Automatic root cause analysis via large language models for cloud incidents,'' in \emph{Proc. 19th Eur. Conf. Comput. Syst. (EuroSys)}, 2024, pp.~674--688.
+
+\bibitem{jimenez2024swebench}
+C.~E.~Jimenez, J.~Yang, A.~Wettig, S.~Yao, K.~Pei, O.~Press, and K.~Narasimhan, ``SWE-bench: Can language models resolve real-world GitHub issues?'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2024.
+
+\bibitem{xia2024agentless}
+C.~S.~Xia, Y.~Deng, S.~Dunn, and L.~Zhang, ``Agentless: Demystifying LLM-based software engineering agents,'' arXiv:2407.01489, 2024.
+
+\bibitem{dbt}
+dbt Labs, ``dbt Core,'' 2024. [Online]. Available: \url{https://github.com/dbt-labs/dbt-core}
+
+\bibitem{gx}
+Great Expectations, ``Great Expectations: Data quality testing,'' 2024. [Online]. Available: \url{https://github.com/great-expectations/great_expectations}
+
+\bibitem{abedjan2016detecting}
+Z.~Abedjan \emph{et al.}, ``Detecting data errors: Where are we and what needs to be done?'' \emph{Proc. VLDB Endow.}, vol.~9, no.~12, pp.~993--1004, 2016.
+
+\bibitem{rahm2000cleaning}
+E.~Rahm and H.~H.~Do, ``Data cleaning: Problems and current approaches,'' \emph{IEEE Data Eng. Bull.}, vol.~23, no.~4, pp.~3--13, 2000.
+
+\bibitem{polyzotis2018lifecycle}
+N.~Polyzotis, S.~Roy, S.~E.~Whang, and M.~Zinkevich, ``Data lifecycle challenges in production machine learning: A survey,'' \emph{ACM SIGMOD Rec.}, vol.~47, no.~2, pp.~17--28, 2018.
+
+\bibitem{elementary}
+Elementary Data, ``Elementary: dbt-native data observability,'' 2024. [Online]. Available: \url{https://github.com/elementary-data/elementary}
+
+\bibitem{buneman2001why}
+P.~Buneman, S.~Khanna, and W.-C.~Tan, ``Why and where: A characterization of data provenance,'' in \emph{Proc. Int. Conf. Database Theory (ICDT)}, 2001, pp.~316--330.
+
+\bibitem{cui2000tracing}
+Y.~Cui, J.~Widom, and J.~L.~Wiener, ``Tracing the lineage of view data in a warehousing environment,'' \emph{ACM Trans. Database Syst.}, vol.~25, no.~2, pp.~179--227, 2000.
+
+\bibitem{ikeda2009lineage}
+R.~Ikeda and J.~Widom, ``Data lineage: A survey,'' Stanford InfoLab, Tech. Rep., 2009.
+
+\bibitem{openlineage}
+OpenLineage Project, ``OpenLineage: An open framework for data lineage collection and analysis,'' 2024. [Online]. Available: \url{https://openlineage.io}
+
+\bibitem{sqlglot}
+T.~Mao, ``sqlglot: Python SQL parser and transpiler,'' 2024. [Online]. Available: \url{https://github.com/tobymao/sqlglot}
+
+\bibitem{yao2023react}
+S.~Yao, J.~Zhao, D.~Yu, N.~Du, I.~Shafran, K.~Narasimhan, and Y.~Cao, ``ReAct: Synergizing reasoning and acting in language models,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2023.
+
+\bibitem{lewis2020rag}
+P.~Lewis \emph{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2020, pp.~9459--9474.
+
+\bibitem{legoues2012genprog}
+C.~Le~Goues, T.~Nguyen, S.~Forrest, and W.~Weimer, ``GenProg: A generic method for automatic software repair,'' \emph{IEEE Trans. Softw. Eng.}, vol.~38, no.~1, pp.~54--72, 2012.
+
+\bibitem{monperrus2018bibliography}
+M.~Monperrus, ``Automatic software repair: A bibliography,'' \emph{ACM Comput. Surv.}, vol.~51, no.~1, pp.~17:1--17:24, 2018.
+
+\bibitem{kephart2003vision}
+J.~O.~Kephart and D.~M.~Chess, ``The vision of autonomic computing,'' \emph{Computer}, vol.~36, no.~1, pp.~41--50, 2003.
+
+\bibitem{raasveldt2019duckdb}
+M.~Raasveldt and H.~M\"uhleisen, ``DuckDB: An embeddable analytical database,'' in \emph{Proc. ACM SIGMOD Int. Conf. Manage. Data}, 2019, pp.~1981--1984.
+
+\bibitem{armbrust2021lakehouse}
+M.~Armbrust, A.~Ghodsi, R.~Xin, and M.~Zaharia, ``Lakehouse: A new generation of open platforms that unify data warehousing and advanced analytics,'' in \emph{Proc. Conf. Innov. Data Syst. Res. (CIDR)}, 2021.
+
+\bibitem{greshake2023injection}
+K.~Greshake, S.~Abdelnabi, S.~Mishra, C.~Endres, T.~Holz, and M.~Fritz, ``Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection,'' in \emph{Proc. 16th ACM Workshop Artif. Intell. Secur. (AISec)}, 2023, pp.~79--90.
+
+\bibitem{xiao2023cpack}
+S.~Xiao, Z.~Liu, P.~Zhang, and N.~Muennighoff, ``C-Pack: Packaged resources to advance general Chinese embedding,'' arXiv:2309.07597, 2023.
+
+\bibitem{malkov2020hnsw}
+Y.~A.~Malkov and D.~A.~Yashunin, ``Efficient and robust approximate nearest neighbor search using hierarchical navigable small world graphs,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol.~42, no.~4, pp.~824--836, 2020.
+
+\bibitem{cormack2009rrf}
+G.~V.~Cormack, C.~L.~A.~Clarke, and S.~B\"uttcher, ``Reciprocal rank fusion outperforms Condorcet and individual rank learning methods,'' in \emph{Proc. 32nd Int. ACM SIGIR Conf.}, 2009, pp.~758--759.
+
+\bibitem{wilson1927}
+E.~B.~Wilson, ``Probable inference, the law of succession, and statistical inference,'' \emph{J. Amer. Statist. Assoc.}, vol.~22, no.~158, pp.~209--212, 1927.
+
+\bibitem{brown2001interval}
+L.~D.~Brown, T.~T.~Cai, and A.~DasGupta, ``Interval estimation for a binomial proportion,'' \emph{Statist. Sci.}, vol.~16, no.~2, pp.~101--133, 2001.
+
+\end{thebibliography}
+
+\begin{IEEEbiographynophoto}{First A. Author}
+Biography text here.
+\end{IEEEbiographynophoto}
+
+\begin{IEEEbiographynophoto}{Second B. Author}
+Biography text here.
+\end{IEEEbiographynophoto}
+
+\end{document}

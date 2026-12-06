@@ -201,6 +201,7 @@ lineage-heal/
 ├── web/               # React dashboard
 ├── tests/             # Unit, integration and end-to-end tests
 ├── docs/              # Product, requirements and design documentation
+├── paper/             # Research paper draft (IEEE LaTeX) and its review rounds
 └── .github/workflows/ # CI, scheduled pipeline, healing and benchmark workflows
 ```
 
