@@ -30,7 +30,9 @@ jobs:
   python:
     name: Python (format, lint, types, tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The suite builds the dbt project many times and takes 7 to 10 minutes on a runner;
+    # 20 leaves room to grow while still stopping a hung run (LH-136).
+    timeout-minutes: 20
     steps:
       # Actions are pinned to commit SHAs rather than movable tags; the comment names the
       # release. Dependabot keeps them current (LH-008).
