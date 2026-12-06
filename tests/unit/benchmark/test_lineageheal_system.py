@@ -14,7 +14,6 @@ from lineageheal.benchmark.knowledge import (
     REPORT_FILE,
     build_index,
     resolved_incident,
-    symptom_lines,
 )
 from lineageheal.benchmark.models import Scenario
 from lineageheal.benchmark.scenario import ScenarioBuilder
@@ -31,7 +30,7 @@ from lineageheal.llm.limiter import TokenBucket
 from lineageheal.llm.types import LLMError
 from lineageheal.orchestration.run_artifacts import SUMMARY_FILE, run_prefix
 from lineageheal.rag.embeddings import HashingEmbedder
-from lineageheal.rag.incidents import INCIDENT_SOURCE, IncidentIndexer
+from lineageheal.rag.incidents import INCIDENT_SOURCE, IncidentIndexer, symptom_lines
 from lineageheal.rag.retriever import Retriever
 from lineageheal.store.database import create_db_engine
 from lineageheal.store.incidents import StoredIncident

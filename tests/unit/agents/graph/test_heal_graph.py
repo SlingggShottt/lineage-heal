@@ -222,3 +222,47 @@ def test_the_group_is_rebuilt_from_what_the_detector_stored(engine: Engine, ids:
     assert group.gold_tables == ("gld_mf_nav_daily",)
     assert group.columns == ("slv_amfi__nav.nav_inr",)
     assert [s.name for s in group.signals] == ["a"]
+
+
+def test_a_run_learns_from_decided_incidents_before_it_detects_anything(
+    engine: Engine, ids: list[int]
+) -> None:
+    from lineageheal.agents.graph import run_heal_report
+    from lineageheal.agents.learning import LearningReport
+
+    order: list[str] = []
+    learned = LearningReport()
+    investigator, _ = build(good_script(2))
+
+    def learn() -> LearningReport:
+        order.append("learn")
+        return learned
+
+    def detect() -> list[int]:
+        order.append("detect")
+        return list(ids)
+
+    base = deps(engine, ids, investigator)
+    report = run_heal_report(
+        HealDependencies(
+            detect=detect,
+            incidents=base.incidents,
+            investigations=base.investigations,
+            make_investigator=base.make_investigator,
+            now=base.now,
+            learn=learn,
+        ),
+        RUN,
+    )
+
+    assert order == ["learn", "detect"]
+    assert report.learned is learned
+    assert len(report.outcomes) == 2
+
+
+def test_a_run_without_a_learner_learns_nothing(engine: Engine, ids: list[int]) -> None:
+    from lineageheal.agents.graph import run_heal_report
+
+    investigator, _ = build(good_script(2))
+
+    assert run_heal_report(deps(engine, ids, investigator), RUN).learned is None

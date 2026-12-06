@@ -1435,6 +1435,60 @@ def test_heal_reports_the_fix_for_a_concluded_incident(
     assert "pull request: https://github.com/a/b/pull/7" in result.output
 
 
+# --- learn -----------------------------------------------------------------------------------
+
+
+def test_learn_indexes_decided_incidents_and_a_second_run_skips_them(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from decided_incidents import decide, proposed_incident
+
+    engine = create_db_engine(database)
+    try:
+        decide(engine, proposed_incident(engine, "a"), "approved")
+    finally:
+        engine.dispose()
+    monkeypatch.setattr(cli, "build_embedder", lambda _settings: HashingEmbedder())
+
+    first = runner.invoke(app, ["learn"])
+    second = runner.invoke(app, ["learn"])
+
+    assert first.exit_code == 0
+    assert "added     incident-1" in first.stdout
+    assert "unchanged incident-1" in second.stdout
+
+
+def test_learn_says_so_when_nothing_is_decided(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "build_embedder", lambda _settings: HashingEmbedder())
+
+    result = runner.invoke(app, ["learn"])
+
+    assert result.exit_code == 0
+    assert "no decided incidents" in result.stdout
+
+
+def test_heal_learns_from_decided_incidents_first(
+    tmp_path: Path, database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from decided_incidents import decide, proposed_incident
+
+    engine = create_db_engine(database)
+    try:
+        decide(engine, proposed_incident(engine, "a"), "approved")
+    finally:
+        engine.dispose()
+    store_summary(tmp_path, signals=())
+    unreachable_model(monkeypatch)
+    monkeypatch.setattr(cli, "build_embedder", lambda _settings: HashingEmbedder())
+
+    result = runner.invoke(app, ["heal", RUN_ID])
+
+    assert result.exit_code == 0, result.output
+    assert "learned from 1 decided incidents" in result.output
+
+
 # --- github-smoke ----------------------------------------------------------------------------
 
 

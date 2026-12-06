@@ -22,6 +22,10 @@ from lineageheal.store.models import Incident
 from lineageheal.store.models import Signal as SignalRow
 from lineageheal.store.runs import to_signal
 
+# Marks the fingerprint of a sample incident stored by `dev seed-demo` (D-63). Kept here, beside
+# the table, so code that must leave samples out (learning) need not import the demo package.
+DEMO_FINGERPRINT_PREFIX = "seed:"
+
 
 @dataclass(frozen=True)
 class IncidentDraft:

@@ -126,3 +126,23 @@ def test_a_decision_is_not_recorded_if_the_states_changed_underneath(engine: Eng
 
 def test_an_incident_with_no_decision_has_none(engine: Engine) -> None:
     assert ReviewRepository(engine).latest_for_incident(open_incident(engine)) is None
+
+
+def test_decided_incidents_carry_their_signals_cause_files_and_decision(engine: Engine) -> None:
+    from decided_incidents import NODE, decide, proposed_incident
+
+    first = proposed_incident(engine, "a")
+    second = proposed_incident(engine, "b")
+    proposed_incident(engine, "c")
+    decide(engine, second, "rejected", "Not the cause.")
+    decide(engine, first, "approved")
+
+    decided = ReviewRepository(engine).decided_incidents()
+
+    assert [d.incident_id for d in decided] == [second, first]  # in the order decided
+    rejected = decided[0]
+    assert (rejected.decision, rejected.reason) == ("rejected", "Not the cause.")
+    assert rejected.root_cause is not None
+    assert rejected.root_cause["node"] == NODE
+    assert rejected.fix_files == ("dbt/models/bronze/brz_amfi__navall.sql",)
+    assert [s.name for s in rejected.signals] == ["not_null_b"]

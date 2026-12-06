@@ -165,3 +165,26 @@ def test_the_real_model_and_full_text_together_find_the_right_runbook(engine: En
     found = {query: retriever.search(query)[0].chunk.slug for query in cases}
 
     assert found == cases
+
+
+def test_a_learned_decision_is_found_beside_the_runbooks(engine: Engine) -> None:
+    from decided_incidents import decide, proposed_incident
+
+    from lineageheal.agents.learning import Learner
+    from lineageheal.rag.incidents import IncidentIndexer
+    from lineageheal.store.reviews import ReviewRepository
+
+    embedder = HashingEmbedder()
+    index_with(engine, embedder)
+    incident_id = proposed_incident(engine, "learned")
+    decide(engine, incident_id, "rejected", "The NAV column was read from the wrong file.")
+    Learner(
+        ReviewRepository(engine), IncidentIndexer(KnowledgeRepository(engine), embedder)
+    ).learn()
+
+    hits = Retriever(KnowledgeRepository(engine), embedder).search(
+        "not_null failed on slv_amfi__nav.nav_inr wrong file", source="incident"
+    )
+
+    assert [hit.chunk.slug for hit in hits] == [f"incident-{incident_id}"]
+    assert hits[0].keyword_rank is not None

@@ -2,7 +2,8 @@
 
 The state is deliberately small: the run being healed, the incidents still waiting to be
 investigated and what happened to those already done. Evidence and conclusions live in the
-database, not in the state, so the state stays cheap to checkpoint once review pauses a run.
+database, not in the state, which is also why a run need not be checkpointed across a review:
+everything a decision changes is already stored (D-106).
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypedDict
+
+from lineageheal.agents.learning import LearningReport
 
 
 class OutcomeKind(StrEnum):
@@ -72,3 +75,4 @@ class HealState(TypedDict):
     outcomes: list[IncidentOutcome]
     to_fix: list[int]  # concluded incidents still waiting for the Fixer
     fixes: list[FixOutcome]
+    learned: LearningReport | None  # None when the run was not given a learner

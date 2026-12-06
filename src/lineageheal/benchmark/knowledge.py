@@ -21,7 +21,7 @@ from lineageheal.benchmark.spec import FaultCase
 from lineageheal.core.errors import BenchmarkError, LineageHealError
 from lineageheal.core.signals import Signal
 from lineageheal.rag.embeddings import Embedder
-from lineageheal.rag.incidents import IncidentIndexer, ResolvedIncident
+from lineageheal.rag.incidents import IncidentIndexer, ResolvedIncident, symptom_lines
 from lineageheal.rag.indexer import RunbookIndexer
 from lineageheal.store.database import create_db_engine
 from lineageheal.store.knowledge import KnowledgeRepository
@@ -44,17 +44,6 @@ class IndexReport:
     runbooks: int
     incidents: tuple[str, ...]  # case ids indexed
     skipped: dict[str, str]  # case id -> why no incident could be written
-
-
-def symptom_lines(signals: Sequence[Signal]) -> tuple[str, ...]:
-    """One line per failing check: what failed, where, how many rows and dbt's first message."""
-    lines = []
-    for signal in signals:
-        where = ".".join(p for p in (signal.model, signal.column) if p) or signal.name
-        message = signal.message.splitlines()[0] if signal.message else ""
-        failures = signal.failures if signal.failures else "-"
-        lines.append(f"{signal.check_type} on {where}, {failures} rows. {message}".strip())
-    return tuple(lines)
 
 
 def resolved_incident(case: FaultCase, signals: Sequence[Signal]) -> ResolvedIncident:

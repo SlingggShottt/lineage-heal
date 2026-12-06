@@ -19,6 +19,7 @@ from lineageheal.agents.detector.grouping import SignalGroup
 from lineageheal.agents.graph.fixing import FixDependencies, FixNodes
 from lineageheal.agents.graph.state import HealState, IncidentOutcome, OutcomeKind
 from lineageheal.agents.investigator import Investigation, InvestigationStatus, Investigator
+from lineageheal.agents.learning import LearningReport
 from lineageheal.core.signals import Signal
 from lineageheal.store.incidents import IncidentRepository, StoredIncident
 from lineageheal.store.investigations import INVESTIGABLE, InvestigationRepository
@@ -37,6 +38,9 @@ class HealDependencies:
     now: Callable[[], datetime]
     # Called after detection, like `make_investigator`; None stops after investigating.
     make_fixing: Callable[[], FixDependencies] | None = None
+    # Indexes decided incidents before anything else (FR-REV-04). None skips it, as the
+    # benchmark does: its index must hold seed cases only (FR-BEN-07).
+    learn: Callable[[], LearningReport] | None = None
 
 
 def group_of(incident: StoredIncident, signals: list[Signal]) -> SignalGroup:
@@ -59,6 +63,12 @@ class HealNodes:
         self._deps = deps
         self._investigator: Investigator | None = None
         self._fix: FixNodes | None = None
+
+    def learn(self, state: HealState) -> dict[str, Any]:
+        """Index the incidents approvers have decided, so this run's search can find them."""
+        learn = self._deps.learn
+        assert learn is not None  # noqa: S101  # the graph only has this node when it is set
+        return {"learned": learn()}
 
     def detect(self, state: HealState) -> dict[str, Any]:
         """Open or update the run's incidents and queue them, or just the one asked for."""
