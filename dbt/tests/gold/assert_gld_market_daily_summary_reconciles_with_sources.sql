@@ -1,5 +1,5 @@
--- The summary's counts and totals must equal what the silver tables say for the same date, and
--- its two presence flags must agree with whether each feed has rows. Silver is used rather than
+-- The summary's counts, totals and USD rate must equal what the silver tables say for the same
+-- date, and its three presence flags must agree with whether each feed has rows. Silver is used rather than
 -- the gold tables the summary is built from, so the check does not trust the model it checks.
 -- A date missing from the summary, or present without a feed that has data, fails here.
 with equity as (
@@ -16,6 +16,12 @@ funds as (
     select nav_date as summary_date, count(*) as schemes
     from {{ ref('slv_amfi__nav') }}
     group by nav_date
+),
+
+usd as (
+    select rate_date as summary_date, rate_inr
+    from {{ ref('slv_fbil__reference_rates') }}
+    where currency = 'USD'
 ),
 
 summary as (
@@ -43,3 +49,14 @@ full outer join funds on summary.summary_date = funds.summary_date
 where
     summary.has_nav_data is distinct from (funds.summary_date is not null)
     or summary.nav_schemes_published is distinct from funds.schemes
+
+union all
+
+select
+    coalesce(summary.summary_date, usd.summary_date) as summary_date,
+    'fx' as feed
+from summary
+full outer join usd on summary.summary_date = usd.summary_date
+where
+    summary.has_fx_data is distinct from (usd.summary_date is not null)
+    or summary.usd_inr_rate is distinct from usd.rate_inr
