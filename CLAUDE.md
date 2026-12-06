@@ -96,6 +96,7 @@ lineage-heal/
 ├── web/                      React + TypeScript dashboard (Vite)
 ├── tests/                    unit/, integration/, e2e/ — mirrors src/ layout
 ├── docs/                     PRD, SRS, design, style guide, tech stack, context, ADRs, runbooks
+├── paper/                    Research paper (IEEE LaTeX) and review rounds; drafts/ is ignored
 ├── docker/                   Dockerfiles (docker-compose.yml lives at the repo root)
 └── .github/workflows/        CI, scheduled pipeline, heal, benchmark
 ```
