@@ -4,7 +4,7 @@ models:
   - name: slv_amfi__nav
     description: >
       Mutual fund NAVs, one row per scheme per date, taken from the latest stored version of
-      each day's report. Plan and option are conformed to a small vocabulary; values that do
+      each day's report. A scheme whose NAV AMFI published as `N.A.` has no row that day. Plan and option are conformed to a small vocabulary; values that do
       not map unambiguously are null. A bad republication reaches this table only if bronze
       lets it through: a failed bronze test stops the build before silver runs.
     data_tests:

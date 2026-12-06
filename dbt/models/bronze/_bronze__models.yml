@@ -32,10 +32,19 @@ models:
       - name: nav_inr
         description: >
           Net asset value per unit in rupees. Zero is valid (segregated portfolios);
-          negative is not.
+          negative is not. Null where AMFI published `N.A.` (see nav_not_available).
+        data_tests:
+          - not_null:
+              config:
+                where: not nav_not_available
+          - non_negative
+      - name: nav_not_available
+        description: >
+          True when AMFI published exactly `N.A.` as the NAV, its way of saying it has no NAV
+          for the scheme that day (four SBI fund-of-fund plans on 14 October 2024). Any other
+          text, or a blank, is false and fails the null test on nav_inr (LH-135).
         data_tests:
           - not_null
-          - non_negative
       - name: nav_date
         description: The date the NAV applies to.
         data_tests:

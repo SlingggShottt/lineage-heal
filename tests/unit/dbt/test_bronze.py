@@ -150,6 +150,27 @@ def test_a_zero_nav_is_not_a_fault(workspace: Workspace) -> None:
     assert workspace.build(AMFI_MODEL).success
 
 
+def test_a_nav_published_as_not_available_is_not_a_fault(workspace: Workspace) -> None:
+    """AMFI wrote `N.A.` for four SBI fund-of-fund plans on 14 October 2024 (LH-135)."""
+    workspace.store_amfi(healthy_report().replace(b";21.86;", b";N.A.;"))
+
+    result = workspace.build(AMFI_MODEL)
+
+    assert result.success
+    assert result.query(
+        "select scheme_code, nav_inr from bronze.brz_amfi__navall where nav_not_available"
+    ) == [(148921, None)]
+
+
+@pytest.mark.parametrize("text", [b"", b"NA", b"n.a."])
+def test_a_blank_or_any_other_text_is_still_a_missing_nav(
+    workspace: Workspace, text: bytes
+) -> None:
+    workspace.store_amfi(healthy_report().replace(b";21.86;", b";" + text + b";"))
+
+    assert NAV_TEST in workspace.build(AMFI_MODEL).failed()
+
+
 def test_an_unparseable_date_is_caught_as_a_missing_value(workspace: Workspace) -> None:
     workspace.store_amfi(healthy_report().replace(b"15-Oct-2026", b"2026-10-15"))
 
