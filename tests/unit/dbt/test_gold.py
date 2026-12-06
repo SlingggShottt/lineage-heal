@@ -25,7 +25,15 @@ NAV_CHAIN = (
     "slv_amfi__nav",
     "gld_mf_nav_daily",
 )
-SUMMARY_CHAIN = (*PRICES_CHAIN, *NAV_CHAIN[1:], "gld_market_daily_summary")
+FX_MODELS = ("brz_fbil__reference_rates", "slv_fbil__reference_rates", "gld_fx_reference_rates")
+CALENDAR = ("seed_calendar_nse", "seed_calendar_fbil", "slv_meta__calendar")
+SUMMARY_CHAIN = (
+    *PRICES_CHAIN,
+    *NAV_CHAIN[1:],
+    *FX_MODELS,
+    *CALENDAR,
+    "gld_market_daily_summary",
+)
 
 # Every price row copies one real row, so each carries these totals (see bhavcopy()).
 VOLUME_PER_ROW = 1_668_616
@@ -352,7 +360,13 @@ def test_published_navs_are_carried_through_untouched(workspace: Workspace) -> N
     )
 
 
-# --- the daily summary across both feeds -------------------------------------------------
+# --- the daily summary across the feeds ---------------------------------------------------
+
+
+def store_usd(workspace: Workspace, *days: date) -> None:
+    """Store an FBIL file with the usual rates for each day; the summary needs FBIL too."""
+    for day in days:
+        workspace.store_fbil(trade_date=day)
 
 
 def test_the_summary_totals_each_feed_and_keeps_a_date_with_only_one(
@@ -379,9 +393,10 @@ def test_the_summary_totals_each_feed_and_keeps_a_date_with_only_one(
     workspace.store_navs(
         {
             DAY_1: {1: "100.0000", 2: "50.0000"},
-            DAY_2: {1: "101.0000", 2: "51.0000"},  # no NSE session on this date
+            DAY_2: {1: "101.0000", 2: "51.0000"},  # no NSE file on this date
         },
     )
+    store_usd(workspace, DAY_1, DAY_2, DAY_3)
 
     result = workspace.build(*SUMMARY_CHAIN)
 
@@ -414,6 +429,7 @@ def test_a_split_day_is_not_counted_as_a_decliner(workspace: Workspace) -> None:
     )
     workspace.store_actions(DAY_2, ("ABC", "EQ", SPLIT_5_TO_1))
     workspace.store_navs({DAY_1: {1: "100.0000"}})
+    store_usd(workspace, DAY_1, DAY_2)
 
     result = workspace.build(*SUMMARY_CHAIN)
 
@@ -432,6 +448,7 @@ def test_a_failing_feed_stops_the_summary_but_not_the_other_feeds_gold_model(
     workspace.store_prices({DAY_1: [("ABC", "EQ", "100.00", "100.00")]})
     workspace.store_actions(DAY_1, ("ZZZ", "EQ", "Dividend - Rs 2 Per Share"))
     workspace.store_navs({DAY_1: {1: "100.0000", 2: ""}})  # one NAV is blank
+    store_usd(workspace, DAY_1)
 
     result = workspace.build(*SUMMARY_CHAIN)
 
@@ -439,6 +456,64 @@ def test_a_failing_feed_stops_the_summary_but_not_the_other_feeds_gold_model(
     assert result.statuses[GOLD_PRICES] == "success"
     assert result.statuses["gld_market_daily_summary"] == "skipped"
     assert result.statuses["gld_mf_nav_daily"] == "skipped"
+
+
+SATURDAY, SUNDAY, NEXT_MONDAY = date(2026, 10, 17), date(2026, 10, 18), date(2026, 10, 19)
+
+
+def test_the_flags_tell_a_weekend_from_a_missing_file_and_a_day_with_nothing_keeps_its_row(
+    workspace: Workspace,
+) -> None:
+    full_days = (DAY_1, DAY_3, NEXT_MONDAY)  # DAY_2, a Thursday, has no file from any feed
+    workspace.store_prices({day: [("ABC", "EQ", "100.00", "100.00")] for day in full_days})
+    workspace.store_actions(DAY_1, ("ZZZ", "EQ", "Dividend - Rs 2 Per Share"))
+    workspace.store_navs({day: {1: "100.0000"} for day in (*full_days, SATURDAY)})
+    store_usd(workspace, *full_days)
+
+    result = workspace.build(*SUMMARY_CHAIN)
+
+    assert result.failed() == set()
+    assert result.query(
+        "select summary_date, has_equity_data, has_nav_data, has_fx_data, equity_expected, "
+        "nav_expected, fx_expected, equity_missing, nav_missing, fx_missing "
+        "from gold.gld_market_daily_summary order by summary_date"
+    ) == [
+        (DAY_1, True, True, True, True, True, True, False, False, False),
+        (DAY_2, False, False, False, True, True, True, True, True, True),
+        (DAY_3, True, True, True, True, True, True, False, False, False),
+        (SATURDAY, False, True, False, False, True, False, False, False, False),
+        (SUNDAY, False, False, False, False, True, False, False, True, False),
+        (NEXT_MONDAY, True, True, True, True, True, True, False, False, False),
+    ]  # fmt: skip
+
+
+def test_the_summary_carries_the_usd_rate(workspace: Workspace) -> None:
+    workspace.store_prices({DAY_1: [("ABC", "EQ", "100.00", "100.00")]})
+    workspace.store_actions(DAY_1, ("ZZZ", "EQ", "Dividend - Rs 2 Per Share"))
+    workspace.store_navs({DAY_1: {1: "100.0000"}})
+    store_usd(workspace, DAY_1)
+
+    result = workspace.build(*SUMMARY_CHAIN)
+
+    assert result.query(
+        "select usd_inr_rate from gold.gld_market_daily_summary where summary_date = ?", DAY_1
+    ) == [(Decimal("92.9699"),)]
+
+
+def test_a_failing_fbil_check_stops_the_summary_too(workspace: Workspace) -> None:
+    """The summary reads FBIL's gold table, so like the other two feeds it waits for FBIL."""
+    workspace.store_prices({DAY_1: [("ABC", "EQ", "100.00", "100.00")]})
+    workspace.store_actions(DAY_1, ("ZZZ", "EQ", "Dividend - Rs 2 Per Share"))
+    workspace.store_navs({DAY_1: {1: "100.0000"}})
+    blank_usd = workspace.fbil_table(DAY_1, ("", "121.9337", "102.1504", "58.4300"))
+    workspace.store_fbil(blank_usd, trade_date=DAY_1)
+
+    result = workspace.build(*SUMMARY_CHAIN)
+
+    assert result.failed()
+    assert result.statuses["gld_mf_nav_daily"] == "success"
+    assert result.statuses[GOLD_PRICES] == "success"
+    assert result.statuses["gld_market_daily_summary"] == "skipped"
 
 
 # --- FX reference rates ------------------------------------------------------------------

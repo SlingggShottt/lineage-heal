@@ -232,13 +232,15 @@ models:
 
   - name: gld_market_daily_summary
     description: >
-      One row per date across both feeds: NSE equity totals and breadth beside AMFI NAV
-      coverage and movement. A date with only one feed keeps its row with the other feed's
-      figures null, and `has_equity_data` and `has_nav_data` say which are present, which is
-      what separates a weekend from a missing file. Equity totals cover every series; breadth
-      and the median return cover the EQ series only. Returns are the adjusted ones from
-      `gld_equity_daily_prices`, so a split day is not counted as a fall. Because it reads
-      both feeds, it is not built when either feed fails its checks.
+      One row per date across the three feeds: NSE equity totals and breadth, AMFI NAV coverage
+      and movement, and FBIL's USD/INR rate. There is a row for every date on which any feed was
+      expected or delivered, so a day with every expected file missing still appears (D-108). A
+      feed that is absent has its figures null, `has_*_data` says which feeds arrived, and the
+      `*_expected` and `*_missing` flags, read from `slv_meta__calendar`, say whether an absence
+      is a weekend or holiday or a missing file. Equity totals cover every series; breadth and
+      the median return cover the EQ series only. Returns are the adjusted ones from
+      `gld_equity_daily_prices`, so a split day is not counted as a fall. Because it reads all
+      three feeds, it is not built when any of them fails its checks (D-28).
     data_tests:
       - unique_combination:
           arguments:
@@ -290,3 +292,30 @@ models:
         description: >
           Median NAV change across schemes that have a previous NAV, in percent. Null when no
           scheme has one.
+      - name: has_fx_data
+        description: True when FBIL's USD/INR rate exists for the date.
+        data_tests:
+          - not_null
+      - name: usd_inr_rate
+        description: Rupees per US dollar from `gld_fx_reference_rates`. Null without FX data.
+        data_tests:
+          - non_negative
+      - name: equity_expected
+        description: >
+          True when NSE was expected to publish a bhavcopy (a weekday that is not a holiday, or a
+          special session). Null where the calendar does not judge the date, before the first
+          stored bhavcopy.
+      - name: nav_expected
+        description: >
+          True when AMFI was expected to publish, which it does every day. Null before the first
+          stored report.
+      - name: fx_expected
+        description: >
+          True when FBIL was expected to publish (a weekday that is not a bank holiday in
+          `seed_calendar_fbil`). Null before the first stored rate.
+      - name: equity_missing
+        description: True when equity data was expected and there is none. Null when not judged.
+      - name: nav_missing
+        description: True when NAV data was expected and there is none. Null when not judged.
+      - name: fx_missing
+        description: True when the USD/INR rate was expected and there is none. Null when not judged.
