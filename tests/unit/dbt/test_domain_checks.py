@@ -23,6 +23,7 @@ PRICES_CHAIN = (
     "gld_equity_daily_prices",
 )
 NAV_CHAIN = (
+    "seed_amfi_nav_splits",
     "brz_meta__raw_file_versions",
     "brz_amfi__navall",
     "slv_amfi__nav",
@@ -225,6 +226,36 @@ def test_old_nav_dates_are_not_judged(workspace: Workspace) -> None:
 
     assert result.success
     assert result.statuses[NAV_SCALE] == "pass"
+
+
+def split_result(workspace: Workspace, scheme: int, nav: str) -> BuildResult:
+    """A scheme steady at 251.7080 until 13 May 2024, the date of a real tenfold split."""
+    series = {date(2024, 5, 10) + timedelta(days=offset): "251.7080" for offset in range(3)}
+    series[date(2024, 5, 13)] = nav
+    workspace.store_navs({day: {scheme: value, 2: "50.0000"} for day, value in series.items()})
+    return workspace.build(*NAV_CHAIN)
+
+
+def test_a_split_listed_in_the_seed_is_not_a_change_of_scale(workspace: Workspace) -> None:
+    """Scheme 123004 really fell from 251.7080 to 25.2216 on 13 May 2024 (LH-134)."""
+    result = split_result(workspace, 123004, "25.2216")
+
+    assert result.success
+    assert result.statuses[NAV_SCALE] == "pass"
+    assert result.statuses[NAV_BAND] == "pass"
+
+
+def test_the_same_fall_on_a_scheme_without_a_split_still_fails(workspace: Workspace) -> None:
+    result = split_result(workspace, 123005, "25.2216")
+
+    assert result.failed() == {NAV_SCALE}
+
+
+def test_a_listed_scheme_that_moves_by_another_ratio_still_fails(workspace: Workspace) -> None:
+    """A hundredfold fall on the day of a tenfold split is a unit fault on top of the split."""
+    result = split_result(workspace, 123004, "2.5222")
+
+    assert result.failed() == {NAV_SCALE}
 
 
 # --- exchange rate moves -----------------------------------------------------------------
