@@ -142,6 +142,9 @@ def test_every_fbil_specification_in_the_corpus_damages_the_sample_and_it_still_
     assert len(fbil) == 35
     for example in fbil:
         damaged = apply_fault(example, SAMPLE)
+        if example.injection.type == "withhold_file":
+            assert damaged is None, example.id  # the file never arrives (LH-132)
+            continue
         assert damaged is not None, example.id
         assert damaged != SAMPLE, example.id
         assert parse_html_table(damaged), example.id  # the stager accepts what the injector wrote
