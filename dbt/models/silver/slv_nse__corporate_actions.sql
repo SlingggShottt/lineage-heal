@@ -54,18 +54,35 @@ described as (
     from collapsed
 ),
 
+-- Until July 2025 NSE also listed general meetings ("Annual General Meeting", "Extra-Ordinary
+-- General Meeting" and other spellings), 843 of them from January 2024. A meeting with a dividend
+-- is a dividend, so it is matched after the dividend rule. A consolidation ("from Re 1 per share
+-- to Rs 10 per share") is a split in reverse, and the same face values describe it. NSE also
+-- abbreviates "Distributn" and writes a rights ratio as "11: 50". A capital reduction, the
+-- redemption of a government security, a scheme of arrangement (a bonus of preference shares)
+-- and a rights issue of other securities ("Rights - 7 Ccps And 7 Warrants:40") are recognised
+-- but carry no numbers this model reads (LH-143).
 classified as (
     select
         *,
         case
-            when _text like 'distribution%' then 'distribution'
+            when _text like 'distribut%' then 'distribution'
             when _text like '%dividend%' and _text not like 'scheme of arrangement%' then 'dividend'
-            when _text like 'face value split%' or _text like '%sub-division%' then 'split'
+            when
+                _text like 'face value split%'
+                or _text like '%sub-division%'
+                or _text like 'consolidation of%'
+                then 'split'
             when regexp_matches(_text, '^bonus \d+:\d+$') then 'bonus'
-            when regexp_matches(_text, '^rights \d+:\d+') then 'rights'
+            when regexp_matches(_text, '^rights \d+: ?\d+') then 'rights'
             when _text like 'buy back%' or _text like 'buyback%' then 'buyback'
             when _text like 'demerger%' then 'demerger'
             when _text like 'interest payment%' then 'interest'
+            when _text like '%general meeting%' then 'meeting'
+            when _text like 'capital reduction%' then 'capital_reduction'
+            when _text like 'redemption%' then 'redemption'
+            when _text like 'scheme of arrangement%' then 'arrangement'
+            when _text like 'rights%' then 'rights_securities'
             else 'other'
         end as action_type
     from described
@@ -98,10 +115,10 @@ conformed as (
             regexp_extract(_text, 'to r[se]\.? ?(\d+(?:\.\d+)?)', 1) as decimal(18, 4)
         ) end as split_new_face_value_inr,
         case when action_type in ('bonus', 'rights') then try_cast(
-            regexp_extract(_text, '^(?:bonus|rights) (\d+):\d+', 1) as bigint
+            regexp_extract(_text, '^(?:bonus|rights) (\d+): ?\d+', 1) as bigint
         ) end as ratio_new,
         case when action_type in ('bonus', 'rights') then try_cast(
-            regexp_extract(_text, '^(?:bonus|rights) \d+:(\d+)', 1) as bigint
+            regexp_extract(_text, '^(?:bonus|rights) \d+: ?(\d+)', 1) as bigint
         ) end as ratio_held,
         -- The currency is sometimes missing ("@ Premium 91"), so it is optional.
         case when action_type = 'rights' then try_cast(

@@ -58,7 +58,9 @@ def seed_source(root: Path, days: int = 12) -> LocalObjectStore:
     return store
 
 
-def no_dbt(project: Path, data: Path, raw: Path, target: Path, timeout: float) -> tuple[int, str]:
+def no_dbt(
+    project: Path, data: Path, raw: Path, target: Path, timeout: float, as_of: date
+) -> tuple[int, str]:
     return 1, "fake dbt wrote nothing"
 
 
@@ -151,6 +153,26 @@ def test_the_scenario_holds_the_history_but_the_damaged_day_replaces_the_clean_o
     assert len(folders) == 12
     day = scenario.raw_zone / f"raw/source=amfi/dataset=navall/trade_date={FAULT_DAY}"
     assert len(list(day.iterdir())) == 1
+
+
+def test_dbt_is_given_the_fault_date_as_the_run_reference_date(tmp_path: Path) -> None:
+    """A file withheld on a day no other feed has must still be expected (LH-143)."""
+    seen: list[date] = []
+
+    def recording_dbt(
+        project: Path, data: Path, raw: Path, target: Path, timeout: float, as_of: date
+    ) -> tuple[int, str]:
+        seen.append(as_of)
+        return 1, "fake dbt"
+
+    (tmp_path / "scratch").mkdir()
+    builder = ScenarioBuilder(
+        seed_source(tmp_path / "s"), tmp_path, tmp_path / "scratch", dbt_build=recording_dbt
+    )
+
+    builder.build(amfi_case(injection={"type": "withhold_file"}))
+
+    assert seen == [FAULT_DAY]
 
 
 def test_a_withheld_file_leaves_the_day_empty(tmp_path: Path) -> None:

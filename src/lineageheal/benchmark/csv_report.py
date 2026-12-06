@@ -42,8 +42,15 @@ def column_index(header: str, column: str) -> int:
 
 
 def data_row_indexes(lines: list[str]) -> list[int]:
-    """Indexes of the data rows: non-blank lines with as many fields as the header."""
-    width = len(split_fields(lines[0]))
+    """Indexes of the data rows: non-blank lines with as many fields as the header.
+
+    From 1 January to 20 June 2024 NSE's header ended with a comma and its rows did not, so a
+    header whose last field is empty also accepts rows one field shorter (LH-143).
+    """
+    header = split_fields(lines[0])
+    widths = {len(header)}
+    if len(header) > 1 and header[-1] == "":
+        widths.add(len(header) - 1)
     return [
-        i for i, line in enumerate(lines[1:], start=1) if line and len(split_fields(line)) == width
+        i for i, line in enumerate(lines[1:], start=1) if line and len(split_fields(line)) in widths
     ]

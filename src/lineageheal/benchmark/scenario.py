@@ -10,6 +10,7 @@ benchmarks on partial history.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -57,8 +58,9 @@ FEEDS: tuple[tuple[str, str], ...] = (
 REFERENCE = ("nse", "security_master")
 REFERENCE_LOOKAHEAD_DAYS = 1200  # the corpus starts in January 2024
 
-DbtBuild = Callable[[Path, Path, Path, Path, float], tuple[int, str]]
-"""Runs `dbt build`: (project, data, raw zone, target, timeout) to (exit code, log tail)."""
+DbtBuild = Callable[[Path, Path, Path, Path, float, date], tuple[int, str]]
+"""Runs `dbt build`: (project, data, raw zone, target, timeout, as-of date) to (exit code, log
+tail)."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,7 @@ class ScenarioBuilder:
                 raw_dir,
                 root / "target",
                 self.timeout_seconds,
+                case.trade_date,
             )
         except BaseException:
             # A half-built sandbox is of no use to anyone, and the next attempt needs the name.
@@ -267,13 +270,20 @@ def _remove(path: Path) -> None:
 
 
 def run_dbt_build(
-    project: Path, data_dir: Path, raw_zone: Path, target_path: Path, timeout: float
+    project: Path,
+    data_dir: Path,
+    raw_zone: Path,
+    target_path: Path,
+    timeout: float,
+    as_of: date,
 ) -> tuple[int, str]:
     """Run `dbt build` on the bench target with a minimal environment.
 
     A test failure makes dbt exit non-zero, which is the expected outcome for a fault, so the
     exit code is returned, not raised. The environment holds no credential and `PATH` is fixed
-    so a model-written macro could not see one (D-55).
+    so a model-written macro could not see one (D-55). `as_of` is the run's reference date, as
+    the scheduled pipeline passes it: the calendar then expects files up to the fault's own
+    date, so a file withheld on a day no other feed publishes is still missed (LH-143).
     """
     data_dir.mkdir(parents=True, exist_ok=True)
     environment = {
@@ -292,6 +302,7 @@ def run_dbt_build(
         "--target", DBT_TARGET,
         "--target-path", str(target_path),
         "--log-path", str(target_path / "logs"),
+        "--vars", json.dumps({"as_of_date": as_of.isoformat()}),
     ]  # fmt: skip
     try:
         completed = subprocess.run(  # noqa: S603

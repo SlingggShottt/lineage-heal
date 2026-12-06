@@ -91,7 +91,8 @@ def build(prechange: Path, root: Path, *, with_new_format_day: bool) -> dict[str
                 content=archive,
             ).key
         )
-    run_dbt_build(prechange / "dbt", root / "data", root / "raw", root / "target", 600)
+    as_of = date(2024, 7, 8) if with_new_format_day else LAST_OLD_DAY
+    run_dbt_build(prechange / "dbt", root / "data", root / "raw", root / "target", 600, as_of)
     results = json.loads((root / "target/run_results.json").read_text())["results"]
     return {
         r["unique_id"]: r["status"]

@@ -18,6 +18,7 @@ EOD_CHAIN = (
 )
 NAV_CHAIN = (
     "seed_calendar_nse",
+    "seed_calendar_fbil",
     "brz_meta__raw_file_versions",
     "brz_amfi__navall",
     "slv_amfi__nav",
@@ -267,6 +268,55 @@ def test_a_report_on_a_market_holiday_is_judged_against_weekend_sized_ones(
     assert result.success
     assert monitor_statuses(result)["volume_anomaly"] == "pass"
     assert monitor_statuses(result)["distribution_anomaly"] == "pass"
+
+
+def test_a_bank_holiday_on_a_trading_day_is_left_out_of_the_amfi_monitors(
+    workspace: Workspace,
+) -> None:
+    """Wednesday 26 August 2026 was a bank holiday and a trading day (LH-143).
+
+    AMFI published 5,761 schemes, about 60% of a full report, which is neither size. FBIL's
+    calendar lists the day and NSE's does not, so it is neither judged nor used as history.
+    """
+    start = date(2026, 8, 4)
+    reports = {}
+    for day in (start + timedelta(days=offset) for offset in range(23)):
+        small = day.weekday() >= 5
+        reports[day] = (
+            dict.fromkeys(range(3), "1000.0000") if small else dict.fromkeys(range(20), "20.0000")
+        )
+    reports[date(2026, 8, 26)] = dict.fromkeys(range(12), "300.0000")
+    workspace.store_navs(reports)
+
+    result = workspace.build(*NAV_CHAIN)
+
+    assert monitor_statuses(result)["volume_anomaly"] == "pass"
+    assert monitor_statuses(result)["distribution_anomaly"] == "pass"
+
+
+def test_a_weekend_that_ends_a_month_is_left_out_of_the_amfi_monitors(
+    workspace: Workspace,
+) -> None:
+    """A weekend month end has a report of neither size (LH-143).
+
+    Schemes declare a month-end NAV, so Saturday 31 October 2026 had 1,800 schemes against
+    about 600 on other Saturdays.
+    """
+    workspace.store_navs(amfi_reports(34, last=dict.fromkeys(range(8), "20.0000")))
+
+    result = workspace.build(*NAV_CHAIN)
+
+    assert monitor_statuses(result)["volume_anomaly"] == "pass"
+    assert monitor_statuses(result)["distribution_anomaly"] == "pass"
+
+
+def test_the_same_report_on_an_ordinary_saturday_is_caught(workspace: Workspace) -> None:
+    """The month-end rule leaves out that one date, not weekends in general."""
+    workspace.store_navs(amfi_reports(27, last=dict.fromkeys(range(8), "20.0000")))
+
+    result = workspace.build(*NAV_CHAIN)
+
+    assert monitor_statuses(result)["volume_anomaly"] == "fail"
 
 
 def test_a_weekday_report_truncated_to_weekend_size_is_caught(workspace: Workspace) -> None:

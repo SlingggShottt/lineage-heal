@@ -9,6 +9,7 @@ arrive.
 from __future__ import annotations
 
 import csv
+import io
 import json
 from collections.abc import Callable
 from datetime import date, timedelta
@@ -205,6 +206,7 @@ NSE_TRADED_PRICE_TEST = "assert_brz_nse__cm_bhavcopy_traded_instruments_have_a_p
 NSE_UNIQUE_TEST = "unique_combination_brz_nse__cm_bhavcopy_trade_date__symbol__series___source_file"
 NSE_CLOSE_NULL_TEST = "not_null_brz_nse__cm_bhavcopy_close_price_inr"
 NSE_CLOSE_NEGATIVE_TEST = "non_negative_brz_nse__cm_bhavcopy_close_price_inr"
+NSE_ISIN_NULL_TEST = "not_null_brz_nse__cm_bhavcopy_isin"
 
 
 def healthy_bhavcopy() -> bytes:
@@ -274,6 +276,11 @@ def test_bhavcopy_rows_are_typed_and_renamed(workspace: Workspace) -> None:
             lambda c: c.replace(b"3197.00,3096.00,", b"3096.00,3197.00,"),
             {NSE_RANGE_TEST},
             id="high below low",
+        ),
+        pytest.param(
+            lambda c: c.replace(b"INE002A01018", b""),
+            {NSE_ISIN_NULL_TEST},
+            id="blank ISIN",
         ),
         pytest.param(
             lambda c: c.replace(b"3107.65,3197.00,", b"3300.00,3197.00,"),
@@ -364,6 +371,25 @@ def test_just_over_half_a_percent_of_a_file_out_of_range_fails_it(workspace: Wor
 
 def test_damaged_prices_across_a_large_file_fail_it(workspace: Workspace) -> None:
     workspace.store_nse(large_bhavcopy(400, close_above_high=40))
+
+    assert workspace.build(NSE_MODEL).failed() == {NSE_RANGE_TEST}
+
+
+def test_a_high_price_scaled_alone_fails_the_range_rule(workspace: Workspace) -> None:
+    """A high a thousand times too large stays above every other price (LH-143).
+
+    Only the width of the day's range shows it: no real row had a high above twice its low in
+    more than one row of a file from January 2024 to November 2026.
+    """
+    rows = list(csv.DictReader(io.StringIO(healthy_bhavcopy().decode())))
+    for row in rows:
+        if row["HghPric"]:
+            row["HghPric"] = str(Decimal(row["HghPric"]) * 1000)
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=list(rows[0]), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    workspace.store_nse(out.getvalue().encode())
 
     assert workspace.build(NSE_MODEL).failed() == {NSE_RANGE_TEST}
 

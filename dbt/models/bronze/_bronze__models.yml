@@ -81,7 +81,11 @@ models:
         data_tests:
           - not_null
       - name: isin
-        description: ISIN. Null when absent.
+        description: >
+          ISIN. Every row of every file from January 2024 has one, so a blank one is a fault
+          (LH-143).
+        data_tests:
+          - not_null
       - name: instrument_name
         description: Instrument name as published.
       - name: open_price_inr

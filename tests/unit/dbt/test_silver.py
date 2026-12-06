@@ -405,12 +405,48 @@ PARSER_CASES = [
         None,
         None,
     ),
+    (
+        "Consolidation Of Equity Shares From Re 1 Per Share To Rs 10 Per Share",
+        "split",
+        None,
+        "1",
+        "10",
+        None,
+        None,
+        None,
+    ),  # a split in reverse (VERTOZ, 25 June 2025)
+    ("Rights 11: 50 @ Premium Rs 0/-", "rights", None, None, None, 11, 50, "0"),  # SEPC
+    (
+        "Distributn - Rs 3.13984 Per Unit Consist Of Rs 3.13797 Per Unit As Interest / "
+        "Re 0.00187 Per Unit As Other Income",
+        "distribution",
+        "3.1398",
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),  # SEITINVIT, 30 October 2026
+    ("Annual General Meeting", "meeting", None, None, None, None, None, None),
+    ("Extra- Ordinary General Meeting", "meeting", None, None, None, None, None, None),
+    (
+        "Annual General Meeting/Dividend - Rs 2 Per Share",
+        "dividend",
+        "2",
+        None,
+        None,
+        None,
+        None,
+        None,
+    ),  # a meeting with a dividend is a dividend
+    ("Capital Reduction", "capital_reduction", None, None, None, None, None, None),
+    ("Redemption", "redemption", None, None, None, None, None, None),
     ("Buy Back", "buyback", None, None, None, None, None, None),
     ("Demerger", "demerger", None, None, None, None, None, None),
     ("Interest Payment", "interest", None, None, None, None, None, None),
     (
         "Scheme Of Arrangement - Bonus Ncrps 3:1",
-        "other",
+        "arrangement",
         None,
         None,
         None,
@@ -420,7 +456,7 @@ PARSER_CASES = [
     ),  # not a plain bonus
     (
         "Rights - 7 Ccps And 7 Warrants:40",
-        "other",
+        "rights_securities",
         None,
         None,
         None,
@@ -464,6 +500,10 @@ PARSER_CASES = [
 ]
 
 
+# Wording no real action has used, so the parser cannot recognise it.
+UNSEEN_WORDING = "Spin Off Of Shares 1:3"
+
+
 def test_the_parser_understands_every_real_wording_shape(workspace: Workspace) -> None:
     records = [action(f"S{i:02d}", case[0]) for i, case in enumerate(PARSER_CASES)]
     workspace.store_corporate_actions(actions_json(records))
@@ -489,9 +529,7 @@ def test_the_parser_understands_every_real_wording_shape(workspace: Workspace) -
 def test_wording_the_parser_does_not_recognise_is_a_warning_not_a_failure(
     workspace: Workspace,
 ) -> None:
-    workspace.store_corporate_actions(
-        actions_json([action("ODD", "Scheme Of Arrangement - Bonus Ncrps 3:1")])
-    )
+    workspace.store_corporate_actions(actions_json([action("ODD", UNSEEN_WORDING)]))
 
     result = workspace.build(*ACTIONS_CHAIN)
 
@@ -502,8 +540,8 @@ def test_wording_the_parser_does_not_recognise_is_a_warning_not_a_failure(
 def test_old_unrecognised_wording_does_not_warn_on_every_build_for_ever(
     workspace: Workspace,
 ) -> None:
-    """Only the latest three ex-dates are looked at; real 'other' actions stay in the history."""
-    odd = action("ODD", "Scheme Of Arrangement - Bonus Ncrps 3:1", exDate="10-Oct-2026")
+    """Only the latest three ex-dates are looked at; an old unrecognised action stays in history."""
+    odd = action("ODD", UNSEEN_WORDING, exDate="10-Oct-2026")
     workspace.store_corporate_actions(actions_json([odd]), ex_date=date(2026, 10, 10))
     for day in (13, 14, 15):
         later = action("DIV", "Dividend - Rs 5 Per Share", exDate=f"{day}-Oct-2026")
@@ -519,7 +557,7 @@ def test_unrecognised_wording_in_a_recent_action_still_warns(workspace: Workspac
     for day in (12, 13, 14):
         ok = action("DIV", "Dividend - Rs 5 Per Share", exDate=f"{day}-Oct-2026")
         workspace.store_corporate_actions(actions_json([ok]), ex_date=date(2026, 10, day))
-    odd = action("ODD", "Scheme Of Arrangement - Bonus Ncrps 3:1", exDate="15-Oct-2026")
+    odd = action("ODD", UNSEEN_WORDING, exDate="15-Oct-2026")
     workspace.store_corporate_actions(actions_json([odd]), ex_date=date(2026, 10, 15))
 
     assert workspace.build(*ACTIONS_CHAIN).statuses[WORDING] == "warn"
@@ -536,6 +574,10 @@ def test_unrecognised_wording_in_a_recent_action_still_warns(workspace: Workspac
         pytest.param(
             "Face Value Split (Sub-Division) - From Rs 5/- To Rs 10/-",
             id="a split that raises face value",
+        ),
+        pytest.param(
+            "Consolidation Of Equity Shares From Rs 10 Per Share To Re 1 Per Share",
+            id="a consolidation that lowers face value",
         ),
     ],
 )
