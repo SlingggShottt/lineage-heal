@@ -25,7 +25,7 @@ from lineageheal.benchmark.models import CaseResult, Diagnosis, Scenario, System
 from lineageheal.benchmark.results import ResultStore
 from lineageheal.benchmark.scenario import ScenarioBuilder
 from lineageheal.benchmark.spec import FaultCase
-from lineageheal.core.errors import BenchmarkError
+from lineageheal.core.errors import BenchmarkError, ProviderOutageError
 
 log = structlog.get_logger(__name__)
 
@@ -127,6 +127,13 @@ class BenchmarkRunner:
         started = self._now()
         try:
             diagnosis = self._verified(system.diagnose(scenario), scenario)
+        except ProviderOutageError as exc:
+            # Nothing is stored, so a resumed run tries this fault again (LH-144).
+            log.warning("provider_outage", case=case.id, system=system.name)
+            raise ProviderOutageError(
+                f"{case.id}/{system.name}: {exc}. Nothing was stored for it; run the same "
+                "--run-id again once the provider answers to resume from here"
+            ) from exc
         except Exception as exc:
             log.warning("system_errored", case=case.id, system=system.name, error=str(exc))
             self._store.save(

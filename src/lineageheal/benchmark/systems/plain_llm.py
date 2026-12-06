@@ -25,9 +25,10 @@ from lineageheal.agents.fixer.patch import (
 from lineageheal.agents.prompt_registry import PromptRegistry
 from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario
 from lineageheal.benchmark.systems.common import REPO_ROOT, first_signal, model_file, read_manifest
+from lineageheal.core.errors import ProviderOutageError
 from lineageheal.core.signals import Signal
 from lineageheal.llm.client import LLMClient
-from lineageheal.llm.types import Completion, LLMRequest, ModelTier
+from lineageheal.llm.types import Completion, LLMError, LLMRequest, ModelTier
 
 PROMPT_AGENT = "baseline"
 PROMPT_PURPOSE = "plain"
@@ -75,9 +76,24 @@ class PlainLLMSystem:
         """Ask the model for the root cause of the first failing check.
 
         Raises:
+            ProviderOutageError: No provider answered a call, so the fault is left for a
+                resumed run.
             LLMError: The client could not get a valid answer; the runner records it as this
                 system's error for the fault.
         """
+        unanswered = self._client.usage.unanswered
+        try:
+            diagnosis = self._diagnose(scenario)
+        except LLMError as exc:
+            if self._client.usage.unanswered > unanswered:
+                raise ProviderOutageError(f"no model provider answered: {exc}") from exc
+            raise
+        # A patch the model could not be asked for is only a note, so look after success too.
+        if self._client.usage.unanswered > unanswered:
+            raise ProviderOutageError("no model provider answered the patch request")
+        return diagnosis
+
+    def _diagnose(self, scenario: Scenario) -> Diagnosis:
         started = time.perf_counter()
         signal = first_signal(scenario)
         if signal is None:
