@@ -1,9 +1,11 @@
 {{ config(severity='warn') }}
 
--- Actions the parser does not recognise, among the latest three ex-dates. Only a warning: a few
--- real ones (a scheme of arrangement, a rights issue of preference shares and warrants) are
--- legitimately "other". Judging every date would warn on every build for ever over those; a
--- change in NSE's wording shows up in new actions, and so in the latest dates, instead.
+-- Actions the parser does not recognise, among the latest three ex-dates. Only a warning: a new
+-- kind of action may be legitimately "other" until someone names it, as meetings, capital
+-- reductions, redemptions, schemes of arrangement and rights issues of other securities were
+-- named after the backfill from January 2024 (LH-143). Judging every date would warn on every
+-- build for ever over such an action; a change in NSE's wording shows up in new actions, and so
+-- in the latest dates, instead.
 with recent as (
     select
         *,

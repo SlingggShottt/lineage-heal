@@ -23,6 +23,16 @@
       compared with weekend-sized ones, and a weekday report truncated to weekend size is
       compared with business days and caught (D-34 closed). A special session has too few
       predecessors to be judged, which is right for a session of an hour.
+    - With a bank calendar seed as well (bank_seed, FBIL's, for AMFI) some dates are left out
+      altogether, neither judged nor used as history, because AMFI's report has more than two
+      sizes (LH-143). A bank holiday on a trading day gives about 60% of a full report (4,246
+      to 5,761 schemes from 2024 to 2026), and a Diwali Muhurat day, which the NSE seed does not
+      mark because a file is published, a weekend-sized one. A weekend or holiday that ends a
+      month gives 1,650 to 2,200 against about 700, and 31 March
+      a full report whatever the day, because schemes declare an NAV for the end of a month and
+      of the financial year. So a weekday that only one calendar marks, and a non-business day
+      that ends a month, are left out. The cost is that a fault on such a day is not seen by
+      the monitors, about 10 days a year.
     - Each baseline is the median of the `lookback` previous dates of that pattern, so one bad
       day in the history barely moves it.
     - Only the latest `detection_days` dates in the data are judged, not the dates around a
@@ -34,10 +44,12 @@
     Arguments: a query returning metric_date and metric_value; how many earlier dates form a
     baseline; how many are needed before one is used; the largest relative distance from a
     baseline that is normal (0.25 means plus or minus 25%); and how many of the latest dates
-    to judge; and optionally the calendar seed relation. Returns one row per date judged to be
+    to judge; and optionally the calendar seed relation and, with it, the bank calendar seed. Returns one row per date judged to be
     anomalous, with the nearest baseline.
 #}
-{% macro metric_anomalies(metrics, lookback, min_history, tolerance, detection_days, calendar_seed=none) -%}
+{% macro metric_anomalies(
+    metrics, lookback, min_history, tolerance, detection_days, calendar_seed=none, bank_seed=none
+) -%}
 with metrics as (
     select
         metrics.metric_date,
@@ -52,6 +64,19 @@ with metrics as (
     from ({{ metrics }}) as metrics
     {% if calendar_seed is not none -%}
     left join {{ calendar_seed }} as exceptions on exceptions.calendar_date = metrics.metric_date
+    {%- endif %}
+    {%- if bank_seed is not none %}
+    left join {{ bank_seed }} as bank_closures on bank_closures.calendar_date = metrics.metric_date
+    where not (
+        (
+            isodow(metrics.metric_date) < 6
+            and (exceptions.calendar_date is null) <> (bank_closures.calendar_date is null)
+        )
+        or (
+            metrics.metric_date = last_day(metrics.metric_date)
+            and (isodow(metrics.metric_date) >= 6 or exceptions.calendar_date is not null)
+        )
+    )
     {%- endif %}
 ),
 

@@ -122,6 +122,20 @@ def test_crlf_files_and_quoted_commas_are_kept_as_published() -> None:
     assert read_single_csv(result)[1] == b'A,B,C\r\n1,"x, y",35.0\r\n'
 
 
+def test_the_early_2024_layout_with_a_comma_ending_the_header_is_damaged_too() -> None:
+    """From 1 January to 20 June 2024 the header had one field more than the rows (LH-143)."""
+    lines = CSV.decode().split("\n")
+    early = "\n".join([lines[0] + ",", *lines[1:]]).encode()
+
+    duplicate = case({"type": "duplicate_row"}, fault_class="duplicates")
+    damaged = apply_fault(duplicate, write_single_csv(NAME, early))
+
+    assert damaged is not None
+    rows = read_single_csv(damaged)[1].decode().split("\n")
+    assert len(rows) == len(lines) + 1
+    assert rows[0] == lines[0] + ","
+
+
 def test_a_missing_column_or_a_corrupt_zip_is_an_error() -> None:
     with pytest.raises(BenchmarkError, match="has no 'ClsPric' column"):
         apply_fault(

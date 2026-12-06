@@ -89,7 +89,9 @@ def source_zone(root: Path, days: int = 12) -> LocalObjectStore:
     return store
 
 
-def no_dbt(project: Path, data: Path, raw: Path, target: Path, timeout: float) -> tuple[int, str]:
+def no_dbt(
+    project: Path, data: Path, raw: Path, target: Path, timeout: float, as_of: date
+) -> tuple[int, str]:
     return 1, "fake dbt"
 
 

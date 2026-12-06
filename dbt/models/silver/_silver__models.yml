@@ -15,11 +15,13 @@ models:
       # schemes). The NSE calendar decides which a date is: a weekday market holiday gets a
       # weekend-sized report and is compared with those, while a half-empty business-day
       # report is compared with business days and caught. Saturday and Sunday differ by about
-      # 17% on real data, hence the wide tolerance.
+      # 17% on real data, hence the wide tolerance. Bank holidays on trading days and
+      # non-business days that end a month have reports of neither size and are left out, by
+      # FBIL's calendar (LH-143).
       - volume_anomaly:
           arguments:
             date_column: nav_date
-            calendar: nse
+            calendar: amfi
             tolerance: 0.35
       - fresh_within:
           arguments:
@@ -44,7 +46,7 @@ models:
           - distribution_anomaly:
               arguments:
                 date_column: nav_date
-                calendar: nse
+                calendar: amfi
                 tolerance: 0.25
       - name: scheme_name
         description: Scheme name including plan and option, as published.
@@ -249,12 +251,12 @@ models:
         data_tests:
           - not_null
       - name: action_type
-        description: "dividend, distribution, interest, split, bonus, rights, buyback, demerger or other."
+        description: "dividend, distribution, interest, split (a consolidation is a split in reverse), bonus, rights, buyback, demerger, meeting, capital_reduction, redemption, arrangement (a scheme of arrangement), rights_securities (a rights issue of securities other than equity shares) or other."
         data_tests:
           - not_null
           - accepted_values:
               arguments:
-                values: [dividend, distribution, interest, split, bonus, rights, buyback, demerger, other]
+                values: [dividend, distribution, interest, split, bonus, rights, buyback, demerger, meeting, capital_reduction, redemption, arrangement, rights_securities, other]
       - name: cash_amount_inr
         description: Rupees per share (dividend) or per unit (distribution). Null for other types.
         data_tests:

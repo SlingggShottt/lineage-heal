@@ -1,7 +1,9 @@
 -- depends_on: {{ ref('seed_calendar_nse') }}
--- The volume and distribution monitors on this model classify dates by the NSE calendar. dbt
+-- depends_on: {{ ref('seed_calendar_fbil') }}
+-- The volume and distribution monitors on this model classify dates by the NSE calendar and
+-- leave out the bank holidays FBIL's calendar lists on trading days (LH-143). dbt
 -- makes a test hold back the models downstream of it only when they descend from every parent
--- of the test, so the seed must be a parent of this model too, or a failed monitor would stop
+-- of the test, so the seeds must be parents of this model too, or a failed monitor would stop
 -- nothing.
 
 with

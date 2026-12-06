@@ -23,7 +23,9 @@ AMFI = (REPO / "tests/fixtures/amfi/navall_history_2026-10-15_sample.txt").read_
 CHANGE_DAY = date(2024, 7, 8)
 
 
-def no_dbt(project: Path, data: Path, raw: Path, target: Path, timeout: float) -> tuple[int, str]:
+def no_dbt(
+    project: Path, data: Path, raw: Path, target: Path, timeout: float, as_of: date
+) -> tuple[int, str]:
     return 1, "fake dbt"
 
 

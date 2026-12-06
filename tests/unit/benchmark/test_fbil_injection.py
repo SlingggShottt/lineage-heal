@@ -153,7 +153,9 @@ def test_every_fbil_specification_in_the_corpus_damages_the_sample_and_it_still_
 # -- the sandbox copies FBIL files too ---------------------------------------------------------
 
 
-def no_dbt(project: Path, data: Path, raw: Path, target: Path, timeout: float) -> tuple[int, str]:
+def no_dbt(
+    project: Path, data: Path, raw: Path, target: Path, timeout: float, as_of: date
+) -> tuple[int, str]:
     return 1, "fake dbt"
 
 

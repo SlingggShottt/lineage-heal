@@ -66,12 +66,14 @@ def _amfi_variants() -> dict[str, list[Variant]]:
             {"column": "Scheme Code", "new_name": "Code"},
             {"column": "Scheme Code", "new_name": "SchemeCode"},
         ],
+        # Not the ISIN: thousands of schemes publish none, so a blank one is not a fault any
+        # check could see, and the case could never be detected (LH-143).
         "nulls": [
             {"column": nav},
             {"column": "Date"},
             {"column": "Scheme Code"},
             {"column": "NAV Name"},
-            {"column": "ISIN Div Payout/ISIN Growth"},
+            {"column": nav},
         ],
         "unit_change": [
             {"column": nav, "factor": 100},

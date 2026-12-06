@@ -8,7 +8,7 @@ split: test
 seed: 230
 injection:
   type: blank_value
-  column: ISIN Div Payout/ISIN Growth
+  column: Net Asset Value
 expected:
-  root_cause: raw.amfi.navall.ISIN Div Payout/ISIN Growth
+  root_cause: raw.amfi.navall.Net Asset Value
   fix_location: dbt
