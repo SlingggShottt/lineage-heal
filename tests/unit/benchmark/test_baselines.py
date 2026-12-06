@@ -18,12 +18,18 @@ from lineageheal.benchmark.systems.rule_based import (
     newest_headers,
     rank_columns,
 )
+from lineageheal.core.errors import ProviderOutageError
 from lineageheal.core.signals import RunSummary, Severity, Signal, SignalKind
 from lineageheal.ingestion.object_stores import LocalObjectStore
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.fake import FakeProvider
 from lineageheal.llm.limiter import TokenBucket
-from lineageheal.llm.types import BadRequestError, LLMError
+from lineageheal.llm.types import (
+    BadRequestError,
+    LLMError,
+    RateLimitedError,
+    StructuredOutputError,
+)
 from lineageheal.orchestration.run_artifacts import run_prefix
 
 NOW = datetime(2026, 10, 15, tzinfo=UTC)
@@ -404,3 +410,18 @@ def test_plain_llm_declining_or_an_outside_dbt_fix_makes_no_patch(tmp_path: Path
     )
     assert result.patch is None
     assert len(skipping.requests) == 1  # no patch call for a fix outside dbt
+
+
+def test_plain_llm_leaves_a_fault_for_later_when_no_provider_answers(tmp_path: Path) -> None:
+    """A spent quota is not this system's miss, so the runner must not store it (LH-144)."""
+    provider = FakeProvider("fake", [RateLimitedError("tokens per day")] * 3)
+
+    with pytest.raises(ProviderOutageError):
+        PlainLLMSystem(client(provider)).diagnose(scenario(tmp_path, signal()))
+
+
+def test_plain_llm_still_reports_an_answer_that_will_not_parse(tmp_path: Path) -> None:
+    provider = FakeProvider("fake", ["not json", "still not json"])
+
+    with pytest.raises(StructuredOutputError):
+        PlainLLMSystem(client(provider)).diagnose(scenario(tmp_path, signal()))
