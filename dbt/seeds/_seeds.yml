@@ -105,6 +105,7 @@ seeds:
         scheme_code: bigint
         nav_date: date
         split_ratio: decimal(18, 6)
+        source: varchar
         recorded_on: date
     data_tests:
       - unique_combination:
