@@ -215,9 +215,21 @@ models:
       it into a type and ratio is silver's job. A day with no actions has no file and so no
       rows. NSE's "-" placeholders become nulls.
     data_tests:
+      # The dates are part of the key because NSE can list one action twice with different
+      # ones (Norben Tea's EGM on 23 December 2024: once with a record date, once with
+      # book-closure dates); a repeated row is still caught (LH-088).
       - unique_combination:
+          name: brz_nse__corporate_actions_one_row_per_action
           arguments:
-            columns: [symbol, series, subject, ex_date, _source_file]
+            columns:
+              - symbol
+              - series
+              - subject
+              - ex_date
+              - record_date
+              - book_closure_start_date
+              - book_closure_end_date
+              - _source_file
     columns:
       - name: symbol
         description: Ticker symbol.

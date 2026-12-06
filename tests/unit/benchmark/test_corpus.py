@@ -103,14 +103,16 @@ def test_every_fbil_case_is_on_a_day_with_a_rate_and_has_the_history_the_runner_
         assert len(earlier) >= MIN_HISTORY, case.id
 
 
-def test_the_days_without_an_fbil_rate_are_weekdays_within_the_corpus_range(
+def test_the_corpus_range_holds_the_57_weekdays_without_an_fbil_rate(
     generator: ModuleType,
 ) -> None:
     listed = generator.FBIL_NO_RATE_DAYS
+    in_range = {d for d in listed if generator.FIRST_DATE <= d <= generator.LAST_DATE}
 
-    assert len(listed) == 57
+    # Holidays observed after the corpus range (10 and 24 November 2026) move no case.
+    assert len(in_range) == 57
     assert all(d.weekday() < 5 for d in listed)
-    assert all(generator.FIRST_DATE <= d <= generator.LAST_DATE for d in listed)
+    assert all(d >= generator.FIRST_DATE for d in listed)
 
 
 @pytest.mark.parametrize(

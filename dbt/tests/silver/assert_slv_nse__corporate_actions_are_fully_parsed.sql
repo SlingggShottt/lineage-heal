@@ -1,5 +1,7 @@
 -- Every action of a recognised type must have the numbers that type needs. A gap means NSE
 -- changed the wording of its descriptions, which is the kind of drift the parser should surface.
+-- A dividend whose description holds no number at all ("Dividend - Rs  Per Sh/", SIYSIL on
+-- 15 July 2024) is not new wording: NSE left the amount out, so there is nothing to parse.
 select
     ex_date,
     symbol,
@@ -8,7 +10,11 @@ select
     subject
 from {{ ref('slv_nse__corporate_actions') }}
 where
-    (action_type in ('dividend', 'distribution') and (cash_amount_inr is null or cash_amount_inr <= 0))
+    (
+        action_type in ('dividend', 'distribution')
+        and (cash_amount_inr is null or cash_amount_inr <= 0)
+        and regexp_matches(subject, '\d')
+    )
     or (
         action_type = 'split'
         and (

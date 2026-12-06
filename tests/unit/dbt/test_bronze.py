@@ -724,10 +724,7 @@ def test_corporate_actions_are_typed_and_placeholders_become_null(workspace: Wor
         ),
         pytest.param(
             [*healthy_actions(), healthy_actions()[0]],
-            {
-                "unique_combination_brz_nse__corporate_actions_"
-                "symbol__series__subject__ex_date___source_file"
-            },
+            {"brz_nse__corporate_actions_one_row_per_action"},
             id="duplicated record",
         ),
     ],
