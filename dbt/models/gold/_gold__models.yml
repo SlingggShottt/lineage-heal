@@ -22,6 +22,7 @@ models:
           arguments:
             rise_pct: 400
             fall_pct: 80
+            splits: ref('seed_nse_price_splits')
       # Beyond the widest price band of the main series. Real data had none in the EQ series
       # (the largest moves were in other series, which this leaves out).
       - unexplained_price_move:
@@ -30,6 +31,7 @@ models:
             rise_pct: 25
             fall_pct: 25
             series: EQ
+            splits: ref('seed_nse_price_splits')
           config:
             severity: warn
     columns:

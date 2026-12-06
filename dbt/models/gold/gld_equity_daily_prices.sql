@@ -1,7 +1,32 @@
+-- depends_on: {{ ref('seed_nse_price_splits') }}
+-- The scale checks on this model read the seed. dbt holds back the models downstream of a
+-- failed test only when they descend from every parent of the test, so the seed must be a
+-- parent of this model too, or a failed check would no longer stop the market summary.
+
 with
 
 prices as (
     select * from {{ ref('slv_nse__equity_eod') }}
+),
+
+-- NSE's corporate actions name an instrument by its symbol at the time of the download, so an
+-- action of a company renamed since carries the new symbol (HEG's split of 18 October 2024 came
+-- as HEGAM). The ISIN on the ex-date ties it to the symbol the bhavcopy used that day; an ISIN
+-- usually changes at a split, so matching stops there and the symbol carries the history.
+actions as (
+    select distinct
+        coalesce(traded.symbol, corporate_actions.symbol) as symbol,
+        corporate_actions.ex_date,
+        corporate_actions.subject,
+        corporate_actions.action_type,
+        corporate_actions.split_old_face_value_inr,
+        corporate_actions.split_new_face_value_inr,
+        corporate_actions.ratio_new,
+        corporate_actions.ratio_held
+    from {{ ref('slv_nse__corporate_actions') }} as corporate_actions
+    left join (select distinct price_date, isin, symbol from prices) as traded
+        on traded.isin = corporate_actions.isin
+        and traded.price_date = corporate_actions.ex_date
 ),
 
 -- Only splits and bonuses change how many shares there are, so only they move a price. A split
@@ -20,7 +45,7 @@ share_count_changes as (
                 when 'bonus' then (ratio_held + ratio_new) / nullif(ratio_held, 0)
             end
         )::decimal(24, 10) as share_multiplier
-    from {{ ref('slv_nse__corporate_actions') }}
+    from actions
     where action_type in ('split', 'bonus')
 ),
 
@@ -58,7 +83,7 @@ later_changes as (
 -- Every kind of action, not only the ones that adjust prices: a reader looking at a move
 -- wants to know that something was announced.
 action_days as (
-    select distinct symbol, ex_date from {{ ref('slv_nse__corporate_actions') }}
+    select distinct symbol, ex_date from actions
 ),
 
 combined as (

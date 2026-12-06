@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import zlib
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from conftest import BuildResult, Workspace
 
 GOLD_PRICES = "gld_equity_daily_prices"
+ACTION_TEMPLATE = json.loads(
+    (Path(__file__).parents[2] / "fixtures" / "nse" / "corporate_actions_sample.json").read_bytes()
+)[1]
 PRICES_CHAIN = (
+    "seed_nse_price_splits",
     "brz_meta__raw_file_versions",
     "brz_nse__cm_bhavcopy",
     "brz_nse__corporate_actions",
@@ -24,6 +31,7 @@ NAV_CHAIN = (
     "brz_amfi__navall",
     "slv_amfi__nav",
     "gld_mf_nav_daily",
+    "seed_amfi_nav_splits",
 )
 FX_MODELS = ("brz_fbil__reference_rates", "slv_fbil__reference_rates", "gld_fx_reference_rates")
 CALENDAR = ("seed_calendar_nse", "seed_calendar_fbil", "slv_meta__calendar")
@@ -145,6 +153,31 @@ def test_a_split_restates_earlier_prices_and_the_move_on_the_ex_date_is_not_a_cr
         DAY_2,
     ) == [(Decimal("-80.0000"),)]
     assert {row[:2] for row in gold_rows(result, "XYZ").values()} == {(Decimal(1), Decimal(1))}
+
+
+def test_a_split_listed_under_a_later_symbol_is_matched_by_isin(workspace: Workspace) -> None:
+    """NSE lists an action under the symbol at download time: HEG's split came as HEGAM."""
+    workspace.store_prices(
+        {
+            DAY_1: [("ABC", "EQ", "500.00", "500.00")],
+            DAY_2: [("ABC", "EQ", "100.00", "500.00")],
+            DAY_3: [("ABC", "EQ", "102.00", "100.00")],
+        },
+    )
+    renamed = {
+        **ACTION_TEMPLATE,
+        "symbol": "ABCNEW",
+        "isin": f"INE{zlib.crc32(b'ABCEQ'):09d}",  # the ISIN bhavcopy() gives ABC in EQ
+        "subject": SPLIT_5_TO_1,
+        "exDate": f"{DAY_2:%d-%b-%Y}",
+    }
+    workspace.store_corporate_actions(json.dumps([renamed]).encode(), ex_date=DAY_2)
+
+    result = workspace.build(*PRICES_CHAIN)
+
+    assert result.success
+    assert gold_rows(result, "ABC")[DAY_1][:2] == (Decimal(1), Decimal("0.2"))
+    assert gold_rows(result, "ABC")[DAY_2][:2] == (Decimal(5), Decimal(1))
 
 
 def test_a_bonus_issue_adjusts_by_the_enlarged_share_count(workspace: Workspace) -> None:
