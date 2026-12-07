@@ -61,6 +61,7 @@ def result(
     sandbox: float = 0.0,
     calls: int = 2,
     tokens: int = 100,
+    waited: float = 0.0,
 ) -> CaseResult:
     diagnosis = (
         None
@@ -72,6 +73,7 @@ def result(
             sandbox_passed=patch,
             seconds=seconds,
             sandbox_seconds=sandbox,
+            waited_seconds=waited,
             llm_calls=calls,
             input_tokens=tokens,
             output_tokens=tokens,
@@ -176,6 +178,19 @@ def test_time_is_the_systems_own_seconds_plus_its_sandbox_and_percentiles_are_ne
 
     assert found.overall.time_median == 65.0  # of 10, 30, 100, 300
     assert found.overall.time_p90 == 300.0
+
+
+def test_quota_waits_are_averaged_apart_and_stay_out_of_the_time() -> None:
+    """Free-tier pacing would otherwise be read as the system being slow (LH-145)."""
+    found = scores(
+        [
+            result("a-1", "lineageheal", seconds=30, waited=120),
+            result("a-2", "lineageheal", seconds=30, waited=60),
+        ]
+    )
+
+    assert found.overall.waited_mean == 90.0
+    assert found.overall.time_median == 30.0
 
 
 def test_calls_and_tokens_are_averaged_per_fault() -> None:

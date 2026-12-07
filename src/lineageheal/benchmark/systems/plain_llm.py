@@ -23,7 +23,7 @@ from lineageheal.agents.fixer.patch import (
     build_patch,
 )
 from lineageheal.agents.prompt_registry import PromptRegistry
-from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario
+from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario, without_waits
 from lineageheal.benchmark.systems.common import REPO_ROOT, first_signal, model_file, read_manifest
 from lineageheal.core.errors import ProviderOutageError
 from lineageheal.core.signals import Signal
@@ -81,7 +81,7 @@ class PlainLLMSystem:
             LLMError: The client could not get a valid answer; the runner records it as this
                 system's error for the fault.
         """
-        unanswered = self._client.usage.unanswered
+        unanswered, waited = self._client.usage.unanswered, self._client.usage.waited_seconds
         try:
             diagnosis = self._diagnose(scenario)
         except LLMError as exc:
@@ -91,7 +91,7 @@ class PlainLLMSystem:
         # A patch the model could not be asked for is only a note, so look after success too.
         if self._client.usage.unanswered > unanswered:
             raise ProviderOutageError("no model provider answered the patch request")
-        return diagnosis
+        return without_waits(diagnosis, self._client.usage.waited_seconds - waited)
 
     def _diagnose(self, scenario: Scenario) -> Diagnosis:
         started = time.perf_counter()

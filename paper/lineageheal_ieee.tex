@@ -389,7 +389,7 @@ The search stops when the model concludes, when
 c^\star \ge \theta \;\wedge\; \sigma(v^\star) \ge 2, \qquad \sigma(v) = \big|\{e \in \mathcal{E} : e \text{ supports } v\}\big|,
 \label{eq:stop}
 \end{equation}
-with $\theta = 0.8$, or when the budget runs out: 12 model calls with one held back for the answer, and 120 seconds. A final call returns the root node, class, explanation, cited evidence, confidence, up to three alternatives and the fix location. The code then checks it. The node must exist in $G$ (one correction is allowed), cited evidence must exist, alternatives naming unknown nodes are dropped, late data is always \textsf{external}, and the confidence is capped:
+with $\theta = 0.8$, or when the budget runs out: 12 model calls with one held back for the answer, and 120 seconds of its own time; seconds the client spends waiting for a provider's rate limits are left out, since on a free tier they would use the budget up before the model had been asked enough. A final call returns the root node, class, explanation, cited evidence, confidence, up to three alternatives and the fix location. The code then checks it. The node must exist in $G$ (one correction is allowed), cited evidence must exist, alternatives naming unknown nodes are dropped, late data is always \textsf{external}, and the confidence is capped:
 \begin{equation}
 c' = \begin{cases} \min(c, 0.3) & \text{no evidence cited},\\ \min(c, 0.6) & \sigma(r) < 2,\\ c & \text{otherwise.}\end{cases}
 \label{eq:cap}
@@ -625,7 +625,7 @@ and fix-location accuracy is $\frac{1}{N}\sum_i \mathbf{1}[\hat{\ell}_i = \ell_i
 \end{aligned}
 \label{eq:patch}
 \end{equation}
-The pass rate alone would reward a system that proposes few patches, so coverage is reported beside it. Time to fix is $T_i = t^\mathrm{sys}_i + t^\mathrm{sb}_i$, the system's own seconds plus sandbox seconds, excluding scenario construction. We report the median and the nearest-rank 90th percentile $T_{(\lceil 0.9 N \rceil)}$. With about 15 test faults per class, a bare percentage overstates what a gap means, so every rate $\hat{p} = x/n$ carries the Wilson 95\% interval \cite{wilson1927,brown2001interval}:
+The pass rate alone would reward a system that proposes few patches, so coverage is reported beside it. Time to fix is $T_i = t^\mathrm{sys}_i + t^\mathrm{sb}_i$, the system's own seconds plus sandbox seconds, excluding scenario construction and the time its model calls were held back for a provider's rate limits, which is reported beside it as the quota wait. We report the median and the nearest-rank 90th percentile $T_{(\lceil 0.9 N \rceil)}$. With about 15 test faults per class, a bare percentage overstates what a gap means, so every rate $\hat{p} = x/n$ carries the Wilson 95\% interval \cite{wilson1927,brown2001interval}:
 \begin{equation}
 \frac{\hat{p} + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \pm \frac{z}{1 + \frac{z^2}{n}} \sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}, \quad z = 1.96 .
 \label{eq:wilson}

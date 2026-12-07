@@ -79,6 +79,7 @@ class Scope:
     calls_mean: float | None
     tokens_mean: float | None
     tokens_total: int
+    waited_mean: float | None  # seconds held back for a provider's quota, outside `time_*`
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
     times = [r.diagnosis.seconds + r.diagnosis.sandbox_seconds for r in answered if r.diagnosis]
     calls = [r.diagnosis.llm_calls for r in answered if r.diagnosis]
     tokens = [r.diagnosis.input_tokens + r.diagnosis.output_tokens for r in answered if r.diagnosis]
+    waited = [r.diagnosis.waited_seconds for r in answered if r.diagnosis]
     return Scope(
         attempted=len(attempted),
         errored=sum(1 for r in attempted if r.status == "errored"),
@@ -201,6 +203,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
         calls_mean=statistics.fmean(calls) if calls else None,
         tokens_mean=statistics.fmean(tokens) if tokens else None,
         tokens_total=sum(tokens),
+        waited_mean=statistics.fmean(waited) if waited else None,
     )
 
 

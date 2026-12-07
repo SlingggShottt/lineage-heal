@@ -410,3 +410,34 @@ def test_the_tokens_a_provider_reports_count_against_its_minute() -> None:
     # Three prompt words and four answer words, as the fake provider reports them.
     assert window.wait_for(994) == 60.0
     assert window.wait_for(993) == 0.0
+
+
+# --- Waiting for a provider is counted apart from work (LH-145) ---------------------------------
+
+
+def test_every_wait_for_a_provider_is_counted_as_waited() -> None:
+    clock = Clock()
+    window = TokenWindow(3000, clock=clock)
+    window.record(2500)
+    bucket = TokenBucket(2, capacity=1, clock=clock, sleep=clock.sleep)  # one call each 30 s
+    provider = FakeProvider("groq", [ServerError("503"), "first", "second"])
+    llm = LLMClient(
+        [Endpoint(provider, bucket, window)],
+        base_delay_seconds=2.0,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    llm.complete(REQUEST)  # waits 60 s for the minute, then 2 s of backoff after the 503
+    llm.complete(REQUEST)  # waits for the request bucket
+
+    assert llm.usage.waited_seconds == pytest.approx(clock.now)
+    assert llm.usage.waited_seconds > 62.0
+
+
+def test_a_call_that_never_waits_records_no_wait() -> None:
+    llm = client(FakeProvider("gemini", ["ok"]))
+
+    llm.complete(REQUEST)
+
+    assert llm.usage.waited_seconds == 0.0

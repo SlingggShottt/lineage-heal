@@ -6,9 +6,9 @@ model never chooses what a tool is, only which registered one to call and with w
 (D-49), and it can only name nodes the graph has.
 
 Every limit is enforced here, not requested of the model: a call budget with one call kept for
-the final answer, a wall-clock limit, and a check of the conclusion against the graph and the
-evidence. A search that runs out of budget is reported with what it found, never as a guess
-dressed up as an answer.
+the final answer, a time limit that leaves out waits for a provider's quota (LH-145), and a check
+of the conclusion against the graph and the evidence. A search that runs out of budget is
+reported with what it found, never as a guess dressed up as an answer.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ class Investigator:
         Raises:
             PromptError: A prompt is missing or malformed, which is a bug in the project.
         """
-        run = _Run(started=self._clock())
+        run = _Run(started=self._clock(), waited=self._client.usage.waited_seconds)
         for tool, arguments in seed_calls(group, verdict):
             self._call_tool(run, tool, arguments)
 
@@ -135,7 +135,10 @@ class Investigator:
         return self._out_of_time(run)
 
     def _out_of_time(self, run: _Run) -> str | None:
-        if self._clock() - run.started >= self._budget.max_seconds:
+        # Time spent waiting for a provider's quota is not the search's own (LH-145): on a free
+        # tier it would otherwise use the budget up before the model has been asked enough.
+        waited = self._client.usage.waited_seconds - run.waited
+        if self._clock() - run.started - waited >= self._budget.max_seconds:
             return "the time limit was reached"
         return None
 
@@ -289,8 +292,9 @@ class Investigator:
 class _Run:
     """The mutable state of one investigation."""
 
-    def __init__(self, started: float) -> None:
+    def __init__(self, started: float, waited: float = 0.0) -> None:
         self.started = started
+        self.waited = waited  # the client's waited seconds when the search began
         self.evidence: list[Evidence] = []
         self.refuted: set[str] = set()
         self.leading: Hypothesis | None = None

@@ -1159,6 +1159,8 @@ export interface components {
             tokens_total: number;
             top1: components["schemas"]["Rate"];
             top3: components["schemas"]["Rate"];
+            /** Waited Mean */
+            waited_mean?: number | null;
         };
         /**
          * SignalOut

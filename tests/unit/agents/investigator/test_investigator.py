@@ -137,6 +137,38 @@ def test_running_out_of_time_stops_before_asking_the_model(
     assert any("time limit" in note for note in result.notes)
 
 
+class SteppingClock:
+    """A clock that moves only when the client sleeps, so all elapsed time is waiting."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_waiting_for_the_providers_minute_does_not_spend_the_time_budget(
+    group: SignalGroup, verdict: Verdict
+) -> None:
+    """On Groq's free tier every call waited a minute, so searches stopped unfinished (LH-145)."""
+    clock = SteppingClock()
+    investigator, provider = build(
+        [lineage_call(), supports(5, RAW_NODE, confidence=0.7, action="conclude"), conclusion()],
+        budget=Budget(12, 30.0, 0.8),
+        clock=clock,
+        tokens_per_minute=6000,
+    )
+
+    result = investigator.investigate(group, verdict)
+
+    assert clock.now >= 60.0  # the calls did wait, for longer than the whole budget
+    assert result.status is InvestigationStatus.CONCLUDED
+    assert len(provider.requests) == 3
+
+
 def test_an_unreachable_model_keeps_the_evidence_and_reports_an_exhausted_search(
     group: SignalGroup, verdict: Verdict
 ) -> None:
