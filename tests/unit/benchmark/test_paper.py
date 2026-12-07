@@ -65,9 +65,27 @@ def test_every_row_has_as_many_cells_as_the_header() -> None:
 def test_the_class_table_lists_every_class_and_dashes_those_with_no_faults() -> None:
     table = body(render(report())[BY_CLASS_FILE])
 
-    assert r"Nulls (2) & 50 (9--91) & 100 (34--100) & -- & 100 (34--100) \\" in table
-    assert r"Late data (0) & -- & -- & -- & -- \\" in table
+    assert (
+        r"Nulls (2) & 50 (9--91) & 100 (34--100) & -- & 100 (34--100) & -- & 100 (34--100) \\"
+        in table
+    )
+    assert r"Late data (0) & -- & -- & -- & -- & -- & -- \\" in table
     assert sum(line.startswith(("Schema", "Nulls", "Dupl", "Unit", "Late")) for line in table) == 5
+
+
+def test_a_report_scored_before_the_first_attempt_rate_shows_a_dash_for_it() -> None:
+    data = sample_report()
+    for system in data["systems"]:
+        for scope in [system["overall"], *system["by_class"].values()]:
+            del scope["patch_pass_first"]
+
+    files = render(BenchmarkReport.model_validate(data))
+
+    assert r"First-attempt pass rate & -- & -- \\" in files[OVERALL_FILE]
+    assert (
+        r"Nulls (2) & 50 (9--91) & 100 (34--100) & -- & 100 (34--100) & -- & -- \\"
+        in (files[BY_CLASS_FILE])
+    )
 
 
 def test_a_lead_beyond_chance_is_marked_on_lineageheal_only() -> None:

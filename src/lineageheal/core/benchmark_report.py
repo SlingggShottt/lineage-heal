@@ -38,6 +38,9 @@ class Scope(_Model):
     fix_location: Rate
     patches_produced: int
     patch_pass: Rate
+    # Passing on the first attempt, before any revision (LH-146). Absent from reports scored
+    # before it existed.
+    patch_pass_first: Rate | None = None
     patch_coverage: Rate
     time_median: float | None
     time_p90: float | None
