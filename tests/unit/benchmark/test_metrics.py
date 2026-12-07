@@ -57,6 +57,7 @@ def result(
     causes: tuple[str, ...] = (NAV,),
     fix: str | None = "dbt",
     patch: bool | None = None,  # None: no patch; True/False: its sandbox verdict
+    attempts: int = 1,
     seconds: float = 10.0,
     sandbox: float = 0.0,
     calls: int = 2,
@@ -71,6 +72,7 @@ def result(
             fix_location=fix,  # type: ignore[arg-type]
             patch=None if patch is None else PatchRecord(diff="d", files=("f",), changed_lines=1),
             sandbox_passed=patch,
+            patch_attempts=0 if patch is None else attempts,
             seconds=seconds,
             sandbox_seconds=sandbox,
             waited_seconds=waited,
@@ -178,6 +180,22 @@ def test_time_is_the_systems_own_seconds_plus_its_sandbox_and_percentiles_are_ne
 
     assert found.overall.time_median == 65.0  # of 10, 30, 100, 300
     assert found.overall.time_p90 == 300.0
+
+
+def test_the_first_attempt_rate_counts_only_patches_that_passed_without_a_revision() -> None:
+    """The baselines get one attempt and LineageHeal may revise from the sandbox (LH-146)."""
+    found = scores(
+        [
+            result("a-1", "lineageheal", patch=True, attempts=1),
+            result("a-2", "lineageheal", patch=True, attempts=2),  # passed after a revision
+            result("a-3", "lineageheal", patch=False, attempts=2),
+            result("a-4", "lineageheal", patch=None),
+        ]
+    )
+
+    assert (found.overall.patch_pass.hits, found.overall.patch_pass.total) == (2, 3)
+    first = found.overall.patch_pass_first
+    assert (first.hits, first.total) == (1, 3)
 
 
 def test_quota_waits_are_averaged_apart_and_stay_out_of_the_time() -> None:
