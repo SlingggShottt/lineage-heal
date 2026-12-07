@@ -189,21 +189,23 @@ _NOTES = """## How to read this
   system; a system that crashed counts as a miss.
 - Patches passing is passing patches over patches produced; the sandbox must fix every check that
   failed and break nothing that passed. Time is the system's own time plus its sandbox time, from
-  detection to a verified patch or diagnosis, and does not include building the scenario."""
+  detection to a verified patch or diagnosis, and does not include building the scenario or the
+  quota wait, the mean time its model calls were held back for a provider's rate limits."""
 
 
 def _overall_table(systems: list[dict[str, Any]]) -> str:
     rows = [
         "| System | Top-1 | Top-3 | Fix location | Patches passing | Median time | p90 time "
-        "| LLM calls | Tokens | Faults | Crashed | Not built |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Quota wait | LLM calls | Tokens | Faults | Crashed | Not built |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in systems:
         o = s["overall"]
         rows.append(
             f"| {s['name']} | {pct(o['top1'])} | {pct(o['top3'])} | {pct(o['fix_location'])} "
             f"| {_patches(o)} | {duration(o['time_median'])} "
-            f"| {duration(o['time_p90'])} | {_number(o['calls_mean'])} "
+            f"| {duration(o['time_p90'])} | {duration(o.get('waited_mean'))} "
+            f"| {_number(o['calls_mean'])} "
             f"| {_number(o['tokens_mean'], 0)} | {o['attempted']} | {o['errored']} "
             f"| {o['scenario_failed']} |"
         )

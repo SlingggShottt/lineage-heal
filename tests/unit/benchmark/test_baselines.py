@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from lineageheal.benchmark.models import Scenario
+from lineageheal.benchmark.models import Diagnosis, Scenario, without_waits
 from lineageheal.benchmark.spec import FaultCase
 from lineageheal.benchmark.systems.plain_llm import PlainLLMSystem
 from lineageheal.benchmark.systems.rule_based import (
@@ -28,6 +28,7 @@ from lineageheal.llm.types import (
     BadRequestError,
     LLMError,
     RateLimitedError,
+    ServerError,
     StructuredOutputError,
 )
 from lineageheal.orchestration.run_artifacts import run_prefix
@@ -425,3 +426,35 @@ def test_plain_llm_still_reports_an_answer_that_will_not_parse(tmp_path: Path) -
 
     with pytest.raises(StructuredOutputError):
         PlainLLMSystem(client(provider)).diagnose(scenario(tmp_path, signal()))
+
+
+# -- waiting for a provider is not the system's time (LH-145) ----------------------------------
+
+
+def test_plain_llm_reports_waiting_for_the_provider_apart_from_its_own_time(
+    tmp_path: Path,
+) -> None:
+    provider = FakeProvider("fake", [ServerError("503"), ANSWER])
+    paced = LLMClient(
+        [Endpoint(provider, TokenBucket(6000, capacity=100))],
+        attempts=2,
+        base_delay_seconds=30.0,
+        sleep=lambda _: None,
+    )
+
+    result = PlainLLMSystem(paced).diagnose(scenario(tmp_path, signal()))
+
+    assert result.waited_seconds == 30.0
+    assert result.seconds < 30.0  # the backoff was not counted as work
+
+
+def test_waits_move_out_of_a_diagnosis_time_and_never_below_zero() -> None:
+    timed = Diagnosis(seconds=100.0, sandbox_seconds=20.0)
+
+    assert without_waits(timed, 0.0) is timed
+    assert (without_waits(timed, 70.0).seconds, without_waits(timed, 70.0).waited_seconds) == (
+        30.0,
+        70.0,
+    )
+    assert without_waits(timed, 130.0).seconds == 0.0
+    assert without_waits(timed, 70.0).sandbox_seconds == 20.0

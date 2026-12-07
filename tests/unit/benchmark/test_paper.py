@@ -52,6 +52,7 @@ def test_the_overall_table_puts_baselines_first_and_hides_the_none_system() -> N
     assert r"\begin{tabular}{@{}lcc@{}}" in table
     assert r"\label{tab:bench}" in table
     assert r"Patch pass rate & -- & 100 (51--100) \\" in table  # a dash, not 0, when none made
+    assert r"Quota wait per fault (s) & 0 & 0 \\" in table
 
 
 def test_every_row_has_as_many_cells_as_the_header() -> None:

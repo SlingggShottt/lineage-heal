@@ -44,6 +44,9 @@ class Scope(_Model):
     calls_mean: float | None
     tokens_mean: float | None
     tokens_total: int
+    # Seconds a system's calls were held back for a provider's quota, which the times leave out
+    # (LH-145). Absent from reports scored before it existed.
+    waited_mean: float | None = None
 
 
 class HeldoutRow(_Model):

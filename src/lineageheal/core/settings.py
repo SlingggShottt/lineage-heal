@@ -117,7 +117,8 @@ class Settings(BaseSettings):
     llm_cooldown_seconds: float = Field(default=60.0, ge=0)
 
     # What one investigation may spend (FR-INV-05). The call limit includes the final answer;
-    # twelve fits a few minutes of the free tiers' per-minute limits.
+    # twelve fits a few minutes of the free tiers' per-minute limits. The seconds leave out time
+    # the client waits for a provider's quota (LH-145).
     investigator_max_llm_calls: int = Field(default=12, ge=2)
     investigator_max_seconds: float = Field(default=120.0, gt=0)
     investigator_confidence_threshold: float = Field(default=0.8, gt=0, le=1)

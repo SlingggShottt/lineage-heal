@@ -79,10 +79,22 @@ class Diagnosis(BaseModel):
     # kept apart so a report can show both and sum them for detection-to-fix time.
     seconds: float = Field(default=0.0, ge=0)
     sandbox_seconds: float = Field(default=0.0, ge=0)
+    # Time the model client held calls back for a provider's quota, left out of `seconds`: on a
+    # free tier it measures the tier, not the system (LH-145).
+    waited_seconds: float = Field(default=0.0, ge=0)
     llm_calls: int = Field(default=0, ge=0)
     input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
     notes: str = ""
+
+
+def without_waits(diagnosis: Diagnosis, waited: float) -> Diagnosis:
+    """`diagnosis` with `waited` seconds of quota waits moved out of its own time."""
+    if waited <= 0:
+        return diagnosis
+    return diagnosis.model_copy(
+        update={"seconds": max(0.0, diagnosis.seconds - waited), "waited_seconds": waited}
+    )
 
 
 class System(Protocol):

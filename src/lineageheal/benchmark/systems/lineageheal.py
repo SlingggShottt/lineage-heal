@@ -27,7 +27,7 @@ from lineageheal.agents.graph.state import OutcomeKind
 from lineageheal.agents.tools.data_access import Warehouse
 from lineageheal.agents.wiring import REPO_ROOT, Detection, build_investigator, detect_run
 from lineageheal.benchmark.knowledge import BENCH_NAMESPACE
-from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario
+from lineageheal.benchmark.models import Diagnosis, PatchRecord, Scenario, without_waits
 from lineageheal.core.errors import ProviderOutageError
 from lineageheal.core.settings import Settings
 from lineageheal.ingestion.object_stores import LocalObjectStore
@@ -73,12 +73,12 @@ class LineageHealSystem:
                 without the answer (rules, a partial search), which would score a spent quota
                 as a wrong diagnosis, so the fault is left for a resumed run instead.
         """
-        unanswered = self._client.usage.unanswered
+        unanswered, waited = self._client.usage.unanswered, self._client.usage.waited_seconds
         diagnosis = self._diagnose(scenario)
         missed = self._client.usage.unanswered - unanswered
         if missed:
             raise ProviderOutageError(f"no model provider answered {missed} call(s)")
-        return diagnosis
+        return without_waits(diagnosis, self._client.usage.waited_seconds - waited)
 
     def _diagnose(self, scenario: Scenario) -> Diagnosis:
         started = time.perf_counter()
