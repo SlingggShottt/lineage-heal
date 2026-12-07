@@ -2205,6 +2205,17 @@
           },
           "top3": {
             "$ref": "#/components/schemas/Rate"
+          },
+          "waited_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waited Mean"
           }
         },
         "required": [

@@ -140,6 +140,7 @@ def _overall(report: BenchmarkReport, systems: list[SystemReport]) -> str:
         ("Patch pass rate", lambda o: _cell(o.patch_pass)),
         ("Patch coverage", lambda o: _cell(o.patch_coverage)),
         ("Median / p90 time (s)", lambda o: f"{_seconds(o.time_median)} / {_seconds(o.time_p90)}"),
+        ("Quota wait per fault (s)", lambda o: _seconds(o.waited_mean)),
         ("LLM calls per fault", lambda o: _number(o.calls_mean)),
         ("Tokens per fault", lambda o: _number(o.tokens_mean, 0)),
         ("Crashed", lambda o: str(o.errored)),

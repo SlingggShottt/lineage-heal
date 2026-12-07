@@ -12,7 +12,7 @@ from lineageheal.core.signals import RunSummary
 from lineageheal.lineage.service import LineageService
 from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.fake import FakeProvider
-from lineageheal.llm.limiter import TokenBucket
+from lineageheal.llm.limiter import TokenBucket, TokenWindow
 from lineageheal.llm.types import LLMError
 
 FAILING_NODE = "slv_amfi__nav.nav_inr"
@@ -55,11 +55,20 @@ def build(
     budget: Budget | None = None,
     clock: Any = None,
     warehouse: Warehouse | None = None,
+    tokens_per_minute: int | None = None,
 ) -> tuple[Investigator, FakeProvider]:
-    """An investigator whose model replays `script`, and the provider to inspect afterwards."""
+    """An investigator whose model replays `script`, and the provider to inspect afterwards.
+
+    With `tokens_per_minute`, calls are paced against `clock`, which must then have a `sleep`
+    method that moves it on, so a test sees the client wait for the provider's minute.
+    """
     provider = FakeProvider("gemini", script)
+    window = None if tokens_per_minute is None else TokenWindow(tokens_per_minute, clock=clock)
     client = LLMClient(
-        [Endpoint(provider, TokenBucket(6000, capacity=100))], attempts=1, sleep=lambda _: None
+        [Endpoint(provider, TokenBucket(6000, capacity=100), window)],
+        attempts=1,
+        sleep=clock.sleep if window is not None else lambda _: None,
+        **({} if clock is None else {"clock": clock}),
     )
     lineage = LineageService(market_graph())
     summary = RunSummary(run_id="r1", generated_at=RUN_AT, counts={}, signals=())

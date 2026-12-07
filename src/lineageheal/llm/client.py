@@ -46,12 +46,16 @@ class Usage:
 
     `unanswered` counts calls that no provider answered because every one was rate-limited or
     failing, the sign of a spent quota or an outage rather than of a bad request (LH-144).
+    `waited_seconds` is the time spent holding calls back for a provider: pacing for its request
+    and token quotas, and backing off before a retry. It is the provider's time, not the caller's
+    work, so budgets and reported times leave it out (LH-145).
     """
 
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     unanswered: int = 0
+    waited_seconds: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,12 +225,12 @@ class LLMClient:
             stop=stop,
             retry=retry_if_exception(should_retry),
             wait=self._wait,
-            sleep=self._sleep,
+            sleep=self._hold,
             reraise=True,
         )
         for attempt in retrying:
             with attempt:
-                endpoint.limiter.acquire()
+                self.usage.waited_seconds += endpoint.limiter.acquire()
                 self._pace(endpoint, request, has_next=has_next)
                 completion = endpoint.provider.complete(request)
                 if endpoint.tokens is not None:
@@ -258,7 +262,12 @@ class LLMClient:
         if has_next:
             raise RateLimitedError(f"{name}'s tokens for this minute are spent", retry_after=wait)
         log.info("llm_waiting_for_tokens", provider=name, seconds=round(wait, 1), tokens=needed)
-        self._sleep(wait)
+        self._hold(wait)
+
+    def _hold(self, seconds: float) -> None:
+        """Wait for a provider, counting the time as waited rather than worked."""
+        self._sleep(seconds)
+        self.usage.waited_seconds += seconds
 
     def _wait(self, state: RetryCallState) -> float:
         error = state.outcome.exception() if state.outcome else None
