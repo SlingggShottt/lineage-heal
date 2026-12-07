@@ -22,8 +22,9 @@
 \newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 \hyphenation{Lineage-Heal data-set data-sets lake-house}
 
-% Values that come from the full benchmark run (backlog item LH-074).
-% Every \TBD must be replaced from report.json before submission.
+% Values that come from the full benchmark run (backlog item LH-074). They are written into
+% results/ from the run's report.json by `lineageheal bench paper --run-id ID` (LH-140), never
+% typed by hand; until those files exist the tables below show \TBD.
 \newcommand{\TBD}{\textcolor{red}{\textbf{TBD}}}
 \newcommand{\cn}[1]{\texttt{#1}}
 
@@ -42,8 +43,7 @@
 
 \begin{abstract}
 Pipelines that load public financial feeds break often, and the costly part of an incident is diagnosis: tracing a failed check back through layers of transformations to the change that caused it. We present LineageHeal, a pipeline for Indian end-of-day market data (NSE equities, AMFI mutual fund NAVs and FBIL reference rates) in which a failed data-quality check starts three agents. A deterministic Detector groups failure signals by shared ancestors in a column-level lineage graph. An Investigator, driven by a large language model, searches that graph with a closed set of read-only tools under a hard budget. A Fixer writes a dbt patch that is accepted only if the affected subgraph rebuilds in a sandbox with every failing check fixed and none broken, and a person must still approve it. Causes outside the transformation code get a suggested change instead. We also release a benchmark of 105 injected faults over five fault classes and three feeds, a replay of NSE's July 2024 format change, two baselines with matched information, and scoring with Wilson intervals. On almost three years of real feeds, calendar-aware monitors accept healthy holiday reports that a weekday rule read as 92\% short, and running every check over every date, rather than only the latest, found checks that fail on healthy data: a stale previous close in NSE's files, unit splits that no feed lists, and AMFI's month-end and bank-holiday reports. In a case study of six live runs on one renamed column, the diagnosis was right in one of three runs before two grounding changes and in three of three after them, and two of the last three runs produced a patch that passed the sandbox.
-% Before submission, add one sentence with the headline benchmark numbers from report.json (LH-074), e.g.
-% "On the 75 test faults, LineageHeal reaches a top-1 root-cause accuracy of X% (95% CI a-b) against Y% for the strongest baseline."
+\IfFileExists{results/abstract.tex}{\input{results/abstract.tex}}{}
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -787,8 +787,9 @@ These runs are a case study, not an accuracy estimate. They cover one fault. The
 
 \subsection{Benchmark Results}
 \label{sec:benchres}
-Table~\ref{tab:bench} is filled by the scoring code from the stored results of the full run. At the time of writing that run had not been made. The runner never downloads, so every feed was first backfilled from January 2024 to November 2026. That history exposed checks that fail on healthy data, which would make a scenario fail whatever its fault: the price scale rule, now corrected (Section~\ref{sec:monitors}), and AMFI's monitors on month ends and bank holidays, now corrected as well (Section~\ref{sec:real}). And three systems over 75 faults need more model calls than the free tier allows in a day, so the run is spread over several days and resumed. The per-class breakdown, the held-out cases and the costs come from the same report. We do not draw conclusions about the comparison until it is filled.
+Table~\ref{tab:bench} and the per-class table are written by \cn{lineageheal bench paper} from the run's scored report, so no figure in them is copied by hand. At the time of writing that run had not been made. The runner never downloads, so every feed was first backfilled from January 2024 to November 2026. That history exposed checks that fail on healthy data, which would make a scenario fail whatever its fault: the price scale rule, now corrected (Section~\ref{sec:monitors}), and AMFI's monitors on month ends and bank holidays, now corrected as well (Section~\ref{sec:real}). And three systems over 75 faults need more model calls than the free tier allows in a day, so the run is spread over several days and resumed. The per-class breakdown, the held-out cases and the costs come from the same report. We do not draw conclusions about the comparison until it is filled.
 
+\IfFileExists{results/overall.tex}{\input{results/overall.tex}}{%
 \begin{table}[t]
 \centering
 \caption{Benchmark Results on the 75 Test Faults (Wilson 95\% Intervals). Cells Marked TBD Are Produced by the Scoring Code From the Full Run, Which Is Pending}
@@ -809,6 +810,8 @@ LLM calls per fault & 0 & \TBD & \TBD \\
 \bottomrule
 \end{tabular}
 \end{table}
+}
+\IfFileExists{results/by_class.tex}{\input{results/by_class.tex}}{}
 
 \section{Discussion}
 \label{sec:discussion}
