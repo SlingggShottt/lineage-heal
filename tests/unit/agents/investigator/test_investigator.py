@@ -344,7 +344,7 @@ def test_the_budget_comes_from_settings() -> None:
 
     budget = Budget.from_settings(Settings(_env_file=None))
 
-    assert budget == Budget(12, 120.0, 0.8)
+    assert budget == Budget(12, 240.0, 0.8)
 
 
 @pytest.mark.parametrize("field", ["investigator_max_llm_calls", "investigator_max_seconds"])
