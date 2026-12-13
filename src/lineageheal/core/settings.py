@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     # twelve fits a few minutes of the free tiers' per-minute limits. The seconds leave out time
     # the client waits for a provider's quota (LH-145).
     investigator_max_llm_calls: int = Field(default=12, ge=2)
-    investigator_max_seconds: float = Field(default=120.0, gt=0)
+    investigator_max_seconds: float = Field(default=240.0, gt=0)
     investigator_confidence_threshold: float = Field(default=0.8, gt=0, le=1)
 
     # What one proposed patch may be (FR-FIX-01). The call limit is the first answer plus the
