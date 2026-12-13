@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from lineageheal.benchmark.metrics import compute_metrics, percentile, rate
+from lineageheal.benchmark.metrics import compute_metrics, mcnemar_p, percentile, rate
 from lineageheal.benchmark.models import CaseResult, Diagnosis, PatchRecord
 from lineageheal.benchmark.spec import FaultCase
 from lineageheal.core.errors import BenchmarkError
@@ -297,3 +297,72 @@ def test_a_passing_patch_on_a_fault_no_dbt_change_can_fix_does_not_count_as_cove
 
     assert (found.overall.patch_pass.hits, found.overall.patch_pass.total) == (2, 2)
     assert (found.overall.patch_coverage.hits, found.overall.patch_coverage.total) == (1, 1)
+
+
+def test_mcnemar_matches_the_exact_binomial_tail() -> None:
+    assert mcnemar_p(0, 0) is None  # no fault separates the two
+    assert mcnemar_p(3, 3) == 1.0
+    assert mcnemar_p(7, 0) == pytest.approx(2 / 2**7)  # 0.0156
+    assert mcnemar_p(0, 7) == mcnemar_p(7, 0)
+    assert mcnemar_p(8, 2) == pytest.approx(2 * (1 + 10 + 45) / 2**10)  # 0.109
+    assert mcnemar_p(5, 0) == pytest.approx(0.0625)  # five wins alone are not enough
+    with pytest.raises(ValueError, match="negative"):
+        mcnemar_p(-1, 2)
+
+
+def test_two_systems_are_paired_on_the_faults_both_were_given() -> None:
+    metrics = compute_metrics(
+        [
+            result("a-1", "lineageheal"),
+            result("a-2", "lineageheal"),
+            result("a-3", "lineageheal", status="errored"),  # a crash is a miss, still paired
+            result("a-4", "lineageheal", status="scenario_failed"),  # not built: left out
+            result("a-1", "rule-based", causes=(DATE,)),
+            result("a-2", "rule-based"),
+            result("a-3", "rule-based"),
+            result("a-4", "rule-based"),
+        ],
+        CASES,
+        order=("lineageheal", "rule-based"),
+    )
+
+    overall = metrics.pair("lineageheal", "rule-based", "overall", "top1")
+    assert overall is not None
+    assert (overall.faults, overall.only_a, overall.only_b) == (3, 1, 1)
+    assert overall.p_value == 1.0
+    assert not overall.significant
+    nulls = metrics.pair("lineageheal", "rule-based", "nulls", "top1")
+    assert nulls is not None
+    assert (nulls.faults, nulls.only_a, nulls.only_b) == (2, 1, 0)
+
+
+def test_a_pair_reads_the_same_either_way_round() -> None:
+    metrics = compute_metrics(
+        [result("a-1", "lineageheal"), result("a-1", "rule-based", causes=(DATE,))],
+        CASES,
+        order=("lineageheal", "rule-based"),
+    )
+
+    forward = metrics.pair("lineageheal", "rule-based", "overall", "top1")
+    backward = metrics.pair("rule-based", "lineageheal", "overall", "top1")
+    assert forward is not None
+    assert backward is not None
+    assert (forward.only_a, forward.only_b) == (backward.only_b, backward.only_a) == (1, 0)
+    assert metrics.pair("lineageheal", "nobody", "overall", "top1") is None
+
+
+def test_patches_are_paired_through_coverage_on_dbt_faults() -> None:
+    metrics = compute_metrics(
+        [
+            result("a-1", "lineageheal", patch=True),
+            result("a-2", "lineageheal", patch=False),
+            result("a-1", "plain-llm"),
+            result("a-2", "plain-llm", patch=True),
+        ],
+        CASES,
+        order=("lineageheal", "plain-llm"),
+    )
+
+    paired = metrics.pair("lineageheal", "plain-llm", "overall", "patch_coverage")
+    assert paired is not None
+    assert (paired.only_a, paired.only_b) == (1, 1)
