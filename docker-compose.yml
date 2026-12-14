@@ -11,7 +11,7 @@ name: lineageheal
 services:
   postgres:
     # Pinned to a specific pgvector release on Postgres 17, so everyone gets the same server.
-    image: pgvector/pgvector:0.8.7-pg17
+    image: pgvector/pgvector:1.0.0-pg17
     environment:
       POSTGRES_USER: lineageheal
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lineageheal}
