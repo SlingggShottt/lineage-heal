@@ -52,7 +52,7 @@ def test_the_search_gathers_evidence_and_concludes(group: SignalGroup, verdict: 
         "get_data_dates",
     ]
     assert result.evidence[4].verdict == "supports"
-    assert result.prompt_ids == ["investigator.step.v3", "investigator.conclude.v1"]
+    assert result.prompt_ids == ["investigator.step.v3", "investigator.conclude.v3"]
     assert set(result.model_ids) == set(result.prompt_ids)
     assert "Evidence so far" in provider.requests[0].prompt
 
@@ -369,3 +369,41 @@ def test_the_investigation_records_tokens_prompt_hashes_and_evidence_times(
     assert set(result.prompt_hashes) == set(result.prompt_ids)
     assert all(len(h) == 64 for h in result.prompt_hashes.values())
     assert all(e.collected_at is not None and e.collected_at.tzinfo for e in result.evidence)
+
+
+def test_a_conclusion_at_bronze_moves_to_the_raw_column_and_keeps_the_original(
+    group: SignalGroup, verdict: Verdict
+) -> None:
+    investigator, _ = build(
+        [
+            lineage_call(),
+            lineage_call(BRONZE_NODE),
+            step(action="conclude"),
+            conclusion(root_cause_node=BRONZE_NODE, evidence_ids=[1]),
+        ]
+    )
+
+    result = investigator.investigate(group, verdict)
+
+    assert result.conclusion is not None
+    assert result.conclusion.root_cause_node == RAW_NODE
+    assert result.conclusion.alternatives[0].node == BRONZE_NODE
+    assert any("Moved the root cause" in note for note in result.notes)
+
+
+def test_a_best_guess_at_bronze_moves_to_the_raw_column(
+    group: SignalGroup, verdict: Verdict
+) -> None:
+    investigator, _ = build(
+        [
+            lineage_call(leading_node=RAW_NODE, confidence=0.4),
+            lineage_call(BRONZE_NODE, leading_node=BRONZE_NODE, confidence=0.5),
+        ],
+        budget=Budget(3, 120.0, 0.8),
+    )
+
+    result = investigator.investigate(group, verdict)
+
+    assert result.status is InvestigationStatus.BUDGET_EXHAUSTED
+    assert result.partial is not None
+    assert result.partial.node == RAW_NODE

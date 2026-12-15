@@ -330,3 +330,18 @@ def test_incidents_are_ranked_by_confidence_then_their_alternatives_follow() -> 
 
 def test_an_incident_with_no_root_cause_is_not_ranked() -> None:
     assert rank([stored(None, 0.0)]) == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "scored"),
+    [("dbt", "dbt"), ("external", "outside_dbt"), (None, None), ("elsewhere", None)],
+)
+def test_the_fix_location_is_given_in_the_specification_vocabulary(
+    stored: str | None, scored: str | None
+) -> None:
+    from types import SimpleNamespace
+
+    from lineageheal.benchmark.systems.lineageheal import _fix_location
+
+    incident = SimpleNamespace(root_cause={"fix_location": stored})
+    assert _fix_location(incident) == scored  # type: ignore[arg-type]
