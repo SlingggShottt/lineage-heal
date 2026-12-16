@@ -376,7 +376,8 @@ def llm_smoke() -> None:
     """Make one tiny call per configured provider and tier, to check keys and model IDs.
 
     Providers are called directly rather than through the client, so a working fallback cannot
-    hide a broken primary. Needs GEMINI_API_KEY and/or GROQ_API_KEY; uses a handful of requests.
+    hide a broken primary. Needs at least one of GEMINI_API_KEY, GROQ_API_KEY and
+    OPENROUTER_API_KEY; uses a handful of requests.
     """
     # The cap is generous because Gemini counts its thinking tokens against it: a small cap can be
     # spent before any answer text is written.

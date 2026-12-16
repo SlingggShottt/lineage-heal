@@ -1,8 +1,10 @@
 """The Groq provider: the OpenAI-compatible `chat/completions` endpoint over plain httpx (D-41).
 
 Groq is the fallback behind Gemini. Like `GeminiProvider` it makes one attempt per call and
-leaves retries and fallback to `LLMClient`. It serves both tiers with one model, since the free
-tier offers one strong model rather than a strong and a light one.
+leaves retries and fallback to `LLMClient`. `OpenRouterProvider` reuses it, since OpenRouter
+speaks the same protocol; every message names the provider that produced it. It serves both
+tiers with one model, since the free tier offers one strong model rather than a strong and a
+light one.
 """
 
 from __future__ import annotations
@@ -74,25 +76,25 @@ class GroqProvider:
                 json=self._payload(request),
             )
         except httpx.TimeoutException as exc:
-            raise ServerError("groq timed out") from exc
+            raise ServerError(f"{self.name} timed out") from exc
         except httpx.TransportError as exc:
-            raise ServerError(f"groq could not be reached ({type(exc).__name__})") from exc
+            raise ServerError(f"{self.name} could not be reached ({type(exc).__name__})") from exc
 
         if response.status_code == 429:
-            raise RateLimitedError("groq quota reached", retry_after=_retry_after(response))
+            raise RateLimitedError(f"{self.name} quota reached", retry_after=_retry_after(response))
         if response.status_code >= 500:
-            raise ServerError(f"groq failed with status {response.status_code}")
+            raise ServerError(f"{self.name} failed with status {response.status_code}")
         if response.status_code >= 400:
             code, message = _error(response)
             if code == _INVALID_JSON_CODE:
-                raise ServerError("groq returned output that was not valid JSON")
+                raise ServerError(f"{self.name} returned output that was not valid JSON")
             if response.status_code == 413 or code == _TOO_LONG_CODE:
                 raise RequestTooLargeError(
-                    f"groq cannot take a request this large ({response.status_code}): "
+                    f"{self.name} cannot take a request this large ({response.status_code}): "
                     f"{self._scrub(message)}"
                 )
             raise BadRequestError(
-                f"groq rejected the request ({response.status_code}): {self._scrub(message)}"
+                f"{self.name} rejected the request ({response.status_code}): {self._scrub(message)}"
             )
         return self._completion(response, time.monotonic() - started)
 
@@ -120,13 +122,13 @@ class GroqProvider:
         try:
             body: dict[str, Any] = response.json()
         except ValueError as exc:
-            raise ServerError("groq returned a body that is not JSON") from exc
+            raise ServerError(f"{self.name} returned a body that is not JSON") from exc
 
         choices = body.get("choices") or []
         text = (choices[0].get("message") or {}).get("content") if choices else None
         if not text:
             reason = choices[0].get("finish_reason", "unknown") if choices else "no choices"
-            raise ServerError(f"groq returned no text (finish reason {reason})")
+            raise ServerError(f"{self.name} returned no text (finish reason {reason})")
 
         usage = body.get("usage") or {}
         return Completion(
