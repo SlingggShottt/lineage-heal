@@ -1,8 +1,8 @@
 """Builds the `LLMClient` from settings, so agents never wire providers themselves.
 
-Gemini is preferred and Groq is the fallback (D-07). A provider with no key is left out rather
-than failing, so a developer with only one key can still run; with no key at all the error says
-which variables to set.
+Gemini is preferred, Groq is the fallback (D-07) and OpenRouter a third provider for the same
+open model (D-117). A provider with no key is left out rather than failing, so a developer with
+only one key can still run; with no key at all the error says which variables to set.
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ from lineageheal.llm.client import Endpoint, LLMClient
 from lineageheal.llm.gemini import GeminiProvider
 from lineageheal.llm.groq import GroqProvider
 from lineageheal.llm.limiter import TokenBucket, TokenWindow
+from lineageheal.llm.openrouter import OpenRouterProvider
 
-PROVIDERS = ("gemini", "groq")
+PROVIDERS = ("gemini", "groq", "openrouter")
 
 
 def provider_order(settings: Settings) -> list[str]:
@@ -39,8 +40,8 @@ def build_endpoints(settings: Settings) -> list[Endpoint]:
     """Return one rate-limited endpoint per configured provider, in `LLM_PROVIDER_ORDER`.
 
     Raises:
-        ConfigurationError: The order names an unknown provider, or neither GEMINI_API_KEY nor
-            GROQ_API_KEY is set.
+        ConfigurationError: The order names an unknown provider, or no provider's key
+            (GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY) is set.
     """
     endpoints: list[Endpoint] = []
     timeout = settings.llm_attempt_timeout_seconds
@@ -68,9 +69,22 @@ def build_endpoints(settings: Settings) -> list[Endpoint]:
                     _window(settings.groq_tokens_per_minute),
                 )
             )
+        if name == "openrouter" and settings.openrouter_api_key is not None:
+            endpoints.append(
+                Endpoint(
+                    OpenRouterProvider(
+                        settings.openrouter_api_key,
+                        model=settings.openrouter_model,
+                        timeout_seconds=timeout,
+                    ),
+                    TokenBucket(settings.openrouter_requests_per_minute),
+                    _window(settings.openrouter_tokens_per_minute),
+                )
+            )
     if not endpoints:
         raise ConfigurationError(
-            "No LLM provider is configured; set GEMINI_API_KEY and/or GROQ_API_KEY in .env"
+            "No LLM provider is configured; set GEMINI_API_KEY, GROQ_API_KEY or "
+            "OPENROUTER_API_KEY in .env"
         )
     return endpoints
 

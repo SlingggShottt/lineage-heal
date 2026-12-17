@@ -97,18 +97,26 @@ class Settings(BaseSettings):
     # tiers' documented limits (docs/techstack.md) so the client limiter, not a 429, paces calls.
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.5-flash"
     gemini_light_model: str = "gemini-3.1-flash-lite"
     groq_model: str = "openai/gpt-oss-120b"
+    # The free variant of the model Groq serves, so a call that falls back to OpenRouter is
+    # answered by the same model (D-117).
+    openrouter_model: str = "openai/gpt-oss-120b:free"
     gemini_requests_per_minute: float = Field(default=10.0, gt=0)
     groq_requests_per_minute: float = Field(default=20.0, gt=0)
+    # OpenRouter's free models allow 20 a minute per account, and 50 a day (1,000 once $10 of
+    # credit has ever been bought), counted per UTC day.
+    openrouter_requests_per_minute: float = Field(default=18.0, gt=0)
     # Tokens a provider allows per minute, which the client paces calls by (LH-129); 0 means no
     # pacing. Groq's free tier allowed 8,000 for openai/gpt-oss-120b. Gemini's limits differ by
     # project and are shown in AI Studio, so it is not paced unless set.
     gemini_tokens_per_minute: int = Field(default=0, ge=0)
     groq_tokens_per_minute: int = Field(default=8000, ge=0)
+    openrouter_tokens_per_minute: int = Field(default=0, ge=0)
     # Which provider to try first. A provider with no key is left out, so one key is enough.
-    llm_provider_order: str = "gemini,groq"
+    llm_provider_order: str = "gemini,groq,openrouter"
     # How long a struggling provider may hold a call up before the next one is tried (LH-114): one
     # request may wait this long for an answer, a provider is retried for at most the deadline,
     # and one that failed all its attempts is passed over for the cooldown.
@@ -120,7 +128,7 @@ class Settings(BaseSettings):
     # twelve fits a few minutes of the free tiers' per-minute limits. The seconds leave out time
     # the client waits for a provider's quota (LH-145).
     investigator_max_llm_calls: int = Field(default=12, ge=2)
-    investigator_max_seconds: float = Field(default=120.0, gt=0)
+    investigator_max_seconds: float = Field(default=240.0, gt=0)
     investigator_confidence_threshold: float = Field(default=0.8, gt=0, le=1)
 
     # What one proposed patch may be (FR-FIX-01). The call limit is the first answer plus the
