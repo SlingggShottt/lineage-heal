@@ -42,7 +42,7 @@
 \maketitle
 
 \begin{abstract}
-Pipelines that load public financial feeds break often, and the costly part of an incident is diagnosis: tracing a failed check back through layers of transformations to the change that caused it. We present LineageHeal, a pipeline for Indian end-of-day market data (NSE equities, AMFI mutual fund NAVs and FBIL reference rates) in which a failed data-quality check starts three agents. A deterministic Detector groups failure signals by shared ancestors in a column-level lineage graph. An Investigator, driven by a large language model, searches that graph with a closed set of read-only tools under a hard budget. A Fixer writes a dbt patch that is accepted only if the affected subgraph rebuilds in a sandbox with every failing check fixed and none broken, and a person must still approve it. Causes outside the transformation code get a suggested change instead. We also release a benchmark of 105 injected faults over five fault classes and three feeds, a replay of NSE's July 2024 format change, two baselines with matched information, and scoring with Wilson intervals. On almost three years of real feeds, calendar-aware monitors accept healthy holiday reports that a weekday rule read as 92\% short, and running every check over every date, rather than only the latest, found checks that fail on healthy data: a stale previous close in NSE's files, unit splits that no feed lists, and AMFI's month-end and bank-holiday reports. In a case study of six live runs on one renamed column, the diagnosis was right in one of three runs before two grounding changes and in three of three after them, and two of the last three runs produced a patch that passed the sandbox.
+Pipelines that load public financial feeds break often, and the costly part of an incident is diagnosis: tracing a failed check back through layers of transformations to the change that caused it. We present LineageHeal, a pipeline for Indian end-of-day market data (NSE equities, AMFI mutual fund NAVs and FBIL reference rates) in which a failed data-quality check starts three agents. A deterministic Detector groups failure signals by shared ancestors in a column-level lineage graph. An Investigator, driven by a large language model, searches that graph with a closed set of read-only tools under a hard budget. A Fixer writes a dbt patch that is accepted only if the affected subgraph rebuilds in a sandbox with every failing check fixed and none broken, and a person must still approve it. Causes outside the transformation code get a suggested change instead. We also release a benchmark of 105 injected faults over five fault classes and three feeds, a replay of NSE's July 2024 format change, and two baselines with matched information. On almost three years of real feeds, running every check over every date, rather than only the latest, exposed checks that fail on healthy data, which we correct. In a case study of six live runs on one renamed column, the diagnosis was right in one of the first three runs, while two grounding changes were being added, and in all three runs after both; two of those three produced a patch that passed the sandbox.
 \IfFileExists{results/abstract.tex}{\input{results/abstract.tex}}{}
 \end{abstract}
 
@@ -60,7 +60,7 @@ This paper describes LineageHeal, a system built around those two points. Its ag
 \item A three-stage healing design in which the stages that must be predictable (grouping, fingerprinting, path checks, verification) are deterministic code, and the model only chooses among options the code offers (Sections~\ref{sec:detector}--\ref{sec:fixer}).
 \item A lineage representation with typed column edges and row-set nodes that gives filter predicates, whole files and untraceable models a place in the graph (Section~\ref{sec:lineage}).
 \item A sandbox acceptance rule that compares every node's status before and after a patch, so a patch that deletes a failing test, or fixes nothing because nothing failed, is rejected (Section~\ref{sec:fixer}).
-\item A reproducible benchmark of 105 specified faults over three real feeds, a held-out replay of the July 2024 format change, two baselines with matched information, and a scoring procedure with Wilson intervals (Section~\ref{sec:benchmark}).
+\item A reproducible benchmark of 105 specified faults over three real feeds, a held-out replay of the July 2024 format change, two baselines with matched information, and a scoring procedure with Wilson intervals and paired tests (Section~\ref{sec:benchmark}).
 \item Measurements on real data from January 2024 to November 2026: calibration of calendar-aware monitors and price, NAV and rate checks, the faults in our own design that the history exposed, and a case study of six live diagnosis runs that points to the grounding information the model needed (Section~\ref{sec:results}).
 \end{enumerate}
 The full benchmark comparison is specified here and its scoring code is complete, but the run itself was still pending when this version was prepared; Section~\ref{sec:benchres} states what remains.
@@ -69,7 +69,7 @@ The full benchmark comparison is specified here and its scoring code is complete
 \label{sec:related}
 
 \subsection{Data Validation and Observability}
-Deequ expresses unit tests for data as constraints over a dataset and computes them incrementally \cite{schelter2018deequ}. TensorFlow Data Validation checks training data against an inferred schema and flags drift between spans \cite{breck2019validation}. dbt tests \cite{dbt} and Great Expectations \cite{gx} bring the same idea into transformation projects. Surveys of data errors \cite{abedjan2016detecting,rahm2000cleaning} and of production ML data \cite{polyzotis2018lifecycle} conclude that no single detector finds every error class, and that the hard step is attributing an error to its cause. Observability products add freshness, volume and distribution monitors. In our tests one such package, Elementary \cite{elementary}, missed a halved file on calendar-shaped data (Section~\ref{sec:real}), which led us to write monitors that know the publishing calendar.
+Deequ expresses unit tests for data as constraints over a dataset and computes them incrementally \cite{schelter2018deequ}. TensorFlow Data Validation checks training data against an inferred schema and flags drift between spans \cite{breck2019validation}. dbt tests \cite{dbt} and Great Expectations \cite{gx} bring the same idea into transformation projects. Surveys of data errors \cite{abedjan2016detecting,rahm2000cleaning} and of production ML data \cite{polyzotis2018lifecycle} conclude that no single detector finds every error class, and that the hard step is attributing an error to its cause. Data X-Ray takes that step for erroneous records: it groups errors by shared features into the fewest likely systematic causes in the process that produced them \cite{wang2015dataxray}. It reasons over the erroneous data itself, where LineageHeal reasons over the transformation code that carries a fault forward, and the two are complementary. Observability products add freshness, volume and distribution monitors. In our tests one such package, Elementary \cite{elementary}, missed a halved file on calendar-shaped data in its default configuration (Section~\ref{sec:real}), which led us to write monitors that know the publishing calendar.
 
 \subsection{Lineage and Provenance}
 Why- and where-provenance characterize which input tuples justify an output \cite{buneman2001why}, and lineage tracing in warehouses inverts view definitions to find contributing source rows \cite{cui2000tracing}. A survey by Ikeda and Widom covers lineage models and systems \cite{ikeda2009lineage}. Production systems usually work at schema level instead: OpenLineage \cite{openlineage} records job inputs and outputs, and SQL parsers such as sqlglot \cite{sqlglot} recover column dependencies from query text. LineageHeal uses schema-level column lineage. It is cheap to compute on every build and carries enough structure to localize a fault to a file column. We do not track row-level provenance.
@@ -77,7 +77,9 @@ Why- and where-provenance characterize which input tuples justify an output \cit
 \subsection{LLMs for Incidents and Repair}
 Ahmed \emph{et al.}\ fine-tuned LLMs on 40,000 cloud incidents to recommend root causes and mitigations \cite{ahmed2023recommending}. RCACopilot retrieves similar past incidents and has a model predict a category and explanation \cite{chen2024rcacopilot}. ReAct interleaves reasoning steps with tool calls \cite{yao2023react}, and retrieval-augmented generation grounds a model in retrieved text \cite{lewis2020rag}. For code, SWE-bench measures whether agents resolve real GitHub issues \cite{jimenez2024swebench}, and Agentless shows that a fixed localize-repair-validate pipeline can match open-ended agents \cite{xia2024agentless}. Automated program repair has long used tests as the acceptance oracle \cite{legoues2012genprog,monperrus2018bibliography}. LineageHeal borrows that oracle, and like Agentless it keeps the control flow in code rather than in the model. The self-healing goal itself goes back to autonomic computing \cite{kephart2003vision}; we keep a person in the loop for every change.
 
-Table~\ref{tab:related} places the approaches side by side. Each mark is our reading of the capability as the cited paper describes it, not a measurement. To our knowledge, no published system combines column-level fault localization with patches that are verified by rebuilding the affected part of a data pipeline.
+Foundation models have also been applied to the data itself. Narayan \emph{et al.}\ showed that prompted models perform entity matching, error detection and imputation competitively without task-specific training \cite{narayan2022wrangle}, and Jellyfish instruction-tunes small local models for the same preprocessing tasks so that data need not leave the organization \cite{zhang2024jellyfish}. These systems decide whether a value or record is wrong and what it should be. LineageHeal leaves the data as published and asks a different question: which transformation or source change made a check fail, and what change to the pipeline code fixes it for every day it affects.
+
+Table~\ref{tab:related} places the approaches side by side. Each mark is our reading of the capability as the cited paper describes it, not a measurement. LineageHeal does not diagnose individual records, and its past-incident retrieval is marked partial because the live index holds only the few incidents people have decided so far (Section~\ref{sec:retrieval}). To our knowledge, no published system combines column-level fault localization with patches that are verified by rebuilding the affected part of a data pipeline.
 
 \begin{table}[t]
 \centering
@@ -85,16 +87,18 @@ Table~\ref{tab:related} places the approaches side by side. Each mark is our rea
 \label{tab:related}
 \setlength{\tabcolsep}{2.5pt}
 \scriptsize
-\begin{tabular}{@{}lcccccc@{}}
+\begin{tabular}{@{}lccccccc@{}}
 \toprule
-Approach & Detect & \makecell{Column\\localize} & \makecell{Past\\incidents} & \makecell{Writes\\fix} & \makecell{Exec.\\verify} & \makecell{Human\\gate} \\
+Approach & Detect & \makecell{Column\\localize} & \makecell{Row\\diagnose} & \makecell{Past\\incidents} & \makecell{Writes\\fix} & \makecell{Exec.\\verify} & \makecell{Human\\gate} \\
 \midrule
-Data tests \cite{schelter2018deequ,dbt} & \checkmark & -- & -- & -- & -- & -- \\
-Schema checks \cite{breck2019validation} & \checkmark & $\circ$ & -- & -- & -- & -- \\
-Cloud RCA \cite{ahmed2023recommending} & -- & -- & $\circ$ & $\circ$ & -- & \checkmark \\
-RCACopilot \cite{chen2024rcacopilot} & -- & -- & \checkmark & -- & -- & \checkmark \\
-Code agents \cite{xia2024agentless} & -- & -- & -- & \checkmark & \checkmark & $\circ$ \\
-LineageHeal & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+Data tests \cite{schelter2018deequ,dbt} & \checkmark & -- & $\circ$ & -- & -- & -- & -- \\
+Schema checks \cite{breck2019validation} & \checkmark & $\circ$ & -- & -- & -- & -- & -- \\
+Data X-Ray \cite{wang2015dataxray} & -- & $\circ$ & \checkmark & -- & -- & -- & -- \\
+LLM wrangling \cite{narayan2022wrangle,zhang2024jellyfish} & $\circ$ & -- & \checkmark & -- & $\circ$ & -- & -- \\
+Cloud RCA \cite{ahmed2023recommending} & -- & -- & -- & $\circ$ & $\circ$ & -- & \checkmark \\
+RCACopilot \cite{chen2024rcacopilot} & -- & -- & -- & \checkmark & -- & -- & \checkmark \\
+Code agents \cite{xia2024agentless} & -- & -- & -- & -- & \checkmark & \checkmark & $\circ$ \\
+LineageHeal & \checkmark & \checkmark & -- & $\circ$ & \checkmark & \checkmark & \checkmark \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -508,7 +512,7 @@ w = \frac{1 - \tau(t)}{\lambda} \quad \text{if } \tau(t) < 1,
 \end{gathered}
 \label{eq:bucket}
 \end{equation}
-where $t'$ is the previous update and $w$ the wait before the call. Free tiers also cap tokens per minute (8,000 on Groq's), so the client keeps a sliding minute of the tokens each provider reports and estimates the request about to be sent at 3.5 characters per token, plus 1,000 for a reply with no cap. A request larger than a provider's minute goes to the next provider unsent; one the current minute has no room for goes to the next provider at once, or waits when there is none. Server errors and timeouts are retried on the same provider up to three times with delays $2 \cdot 2^{i}$ seconds, $i = 0, 1$, but no retry starts if it would pass a 60-second deadline for the call, and each attempt times out after 30 seconds. A rate-limit refusal skips the retries and goes straight to the next provider; with no other provider, the client waits for the time the provider asks. A provider that failed all attempts is moved to the back of the order for 60 seconds. These bounds were added after a rehearsal in which one call held an investigation for about 4.5 minutes. Structured answers are validated against a schema and sent back once with the error if invalid. Prompts are versioned files whose SHA-256 is locked in the repository; each agent run records the prompt hashes and model identifiers it used.
+where $t'$ is the previous update and $w$ the wait before the call. Free tiers also cap tokens per minute (8,000 on Groq's), so the client keeps a sliding minute of the tokens each provider reports and estimates the request about to be sent at 3.5 characters per token, plus 1,000 for a reply with no cap. A request larger than a provider's minute goes to the next provider unsent; one the current minute has no room for goes to the next provider at once, or waits when there is none. Server errors and timeouts are tried on the same provider up to three times, waiting $2 \cdot 2^{i}$ seconds before retry $i = 0, 1$, but no retry starts if it would pass a 60-second deadline for the call, and each attempt times out after 30 seconds. A rate-limit refusal skips the retries and goes straight to the next provider; with no other provider, the client waits for the time the provider asks. A provider that failed all attempts is moved to the back of the order for 60 seconds. These bounds were added after a rehearsal in which one call held an investigation for about 4.5 minutes. Structured answers are validated against a schema and sent back once with the error if invalid. Prompts are versioned files whose SHA-256 is locked in the repository; each agent run records the prompt hashes and model identifiers it used.
 
 \subsection{Human Review and Safeguards}
 \label{sec:review}
@@ -585,7 +589,7 @@ Table~\ref{tab:corpus} shows the corpus. The 105 cases cover five fault classes 
 Two further cases replay Monday 8 July 2024, the first day NSE served only UDiFF. The replay needs a pipeline that still reads the old layout and old-format history to run it on. A converter produces old-format files from UDiFF ones; on 5 July 2024, the last day both formats were served, its output is byte-identical to NSE's real file (2,775 rows). A scratch copy of the dbt project with an old-format bronze model reads that history, and on 8 July it receives the real UDiFF file. One case is the missing old-URL file (late data, fixed outside dbt). The other is the new layout reaching the old model (schema drift, fixed in dbt); twelve old columns vanish together, so any of them is accepted. The replay is scored separately and never indexed.
 
 \subsection{Runner and Systems}
-For each fault the runner builds one sandbox: it copies each feed's newest 15 stored files up to the fault date, injects the fault into the copy of the fault-date file, stages it and runs \texttt{dbt build}. NSE serves only the current security master, and its capture began on 29 July 2026, so a scenario takes the newest master on or before the fault date and otherwise the earliest one after it; silver flags the symbols it cannot match instead of dropping them, as the live pipeline does. Without this, nearly every scenario failed in the master's bronze model before any system saw the injected fault. All systems receive the same scenario. Results are stored one file per fault and system with a manifest of the lockfile hash, model identifiers and prompt versions, so an interrupted run resumes and a rerun is auditable.
+For each fault the runner builds one sandbox: it copies each feed's newest 15 stored files up to the fault date, injects the fault into the copy of the fault-date file, stages it and runs \texttt{dbt build}. Fifteen files give a business day about ten earlier business days, but give a weekend date only about four earlier weekend dates, fewer than the monitors' minimum of five (Section~\ref{sec:monitors}), so the volume and distribution monitors do not judge a fault on an AMFI weekend. Ten of the 25 AMFI test cases fall on a weekend. Each is a class that a check without history sees (uniqueness, nulls, the header, the NAV jump rule or the calendar), and every test case raises a signal on its scenario, but a partial report on a weekend would go unseen. NSE serves only the current security master, and its capture began on 29 July 2026, so a scenario takes the newest master on or before the fault date and otherwise the earliest one after it; silver flags the symbols it cannot match instead of dropping them, as the live pipeline does. Without this, nearly every scenario failed in the master's bronze model before any system saw the injected fault. All systems receive the same scenario. Results are stored one file per fault and system with a manifest of the lockfile hash, model identifiers and prompt versions, so an interrupted run resumes and a rerun is auditable.
 
 \begin{table}[t]
 \centering
@@ -630,7 +634,7 @@ The pass rate alone would reward a system that proposes few patches, so coverage
 \frac{\hat{p} + \frac{z^2}{2n}}{1 + \frac{z^2}{n}} \pm \frac{z}{1 + \frac{z^2}{n}} \sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}, \quad z = 1.96 .
 \label{eq:wilson}
 \end{equation}
-A difference between systems is called beyond chance only when the intervals do not overlap, a conservative criterion.
+The intervals are for reporting. Every system runs on the same faults, so the outcomes are paired, and a difference between two systems on a binary metric is tested with the exact McNemar test on the faults where exactly one of them succeeds \cite{mcnemar1947}; with $b$ and $c$ such faults in each direction, the two-sided $p$-value is $\min\{1,\, 2 \sum_{k=0}^{\min(b,c)} \binom{b+c}{k} 2^{-(b+c)}\}$. A difference is called beyond chance when $p < 0.05$. Non-overlapping Wilson intervals imply this but are more conservative, and they ignore the pairing.
 
 \section{Results}
 \label{sec:results}
@@ -707,7 +711,7 @@ The third row compares our monitor with Elementary's. Elementary's default volum
 z = \frac{x_t - \mu}{\sigma} \approx -0.4,
 \label{eq:z}
 \end{equation}
-far from any alarm. Comparing each date only with dates of its own kind, as in (\ref{eq:baseline}), removes the zero buckets.
+far from any alarm. This is Elementary~0.26.1 in its default configuration. Its \cn{day\_of\_week} seasonality option is meant to remove the zero buckets, but in our run on DuckDB it built a training set of 490 buckets with mean 419, which does not describe weekday data; we did not pursue the cause, so we make no claim about a correctly working seasonal configuration. Comparing each date only with dates of its own kind, as in (\ref{eq:baseline}), removes the zero buckets.
 
 Fig.~\ref{fig:fx} shows why the FX failure limit is 20\%. Over 701 published days, the largest one-step move was 4.8\% (the yen), and the largest move between any two dates grows with the gap between them, reaching 16.0\% within 92 days and 23.5\% within a year. A 20\% limit therefore never fails on genuine data unless a feed misses about a year of days, while a hundredfold unit error, or a dollar column showing the pound ($+22$\% to $+39$\%), always fails. A dollar--euro swap moves the rate by only 2\% to 20\% and may only warn; we report this as a known blind spot.
 
@@ -760,7 +764,7 @@ Run & Grounding & Diagnosis (confidence) & Patch & Time (s) \\
 \begin{axis}[
   xbar, width=\columnwidth, height=4.6cm, bar width=7pt,
   xmin=0, xmax=290, xlabel={Wall time, diagnosis and fix (s)},
-  ytick={1,2,3,4,5,6}, yticklabels={R1 (v1),R2 (v2),R3 (v2),R4 (v3),R5 (v3),R6 (v3)},
+  ytick={1,2,3,4,5,6}, yticklabels={R1 (v1),R2 (v2),R3 (v2),v3-a,v3-b,v3-c},
   y dir=reverse, ymin=0.4, ymax=6.6,
   tick label style={font=\scriptsize}, label style={font=\scriptsize},
   legend style={font=\tiny, at={(0.98,0.04)}, anchor=south east}
@@ -775,7 +779,7 @@ Run & Grounding & Diagnosis (confidence) & Patch & Time (s) \\
 \node[font=\tiny, anchor=west] at (axis cs:45,6) {no patch (quota)};
 \end{axis}
 \end{tikzpicture}
-\caption{Wall time and outcome of the six live runs. Runs 4--6 are listed in the order of their outcomes, not their start times; the mapping of the three confidences (0.60, 0.88, 0.60) to runs was not recorded.}
+\caption{Wall time and outcome of the six live runs. The three runs with prompt v3 (runs 4--6) are labelled v3-a to v3-c and ordered by outcome, not start time; the mapping of the three confidences (0.60, 0.88, 0.60) to runs was not recorded.}
 \label{fig:live}
 \end{figure}
 
@@ -851,7 +855,7 @@ S.~Schelter, D.~Lange, P.~Schmidt, M.~Celikel, F.~Biessmann, and A.~Grafberger, 
 E.~Breck, N.~Polyzotis, S.~Roy, S.~E.~Whang, and M.~Zinkevich, ``Data validation for machine learning,'' in \emph{Proc. Conf. Mach. Learn. Syst. (SysML)}, 2019.
 
 \bibitem{montecarlo2023}
-Monte Carlo Data and Wakefield Research, ``The state of data quality,'' Industry survey report, 2023.
+Monte Carlo Data and Wakefield Research, ``Data downtime nearly doubled year over year, Monte Carlo survey says,'' Industry survey of 200 data professionals, May 2023. [Online]. Available: \url{https://www.businesswire.com/news/home/20230502005377/en/}
 
 \bibitem{ahmed2023recommending}
 T.~Ahmed, S.~Ghosh, C.~Bansal, T.~Zimmermann, X.~Zhang, and S.~Rajmohan, ``Recommending root-cause and mitigation steps for cloud incidents using large language models,'' in \emph{Proc. IEEE/ACM 45th Int. Conf. Softw. Eng. (ICSE)}, 2023, pp.~1737--1749.
@@ -863,13 +867,13 @@ Y.~Chen \emph{et al.}, ``Automatic root cause analysis via large language models
 C.~E.~Jimenez, J.~Yang, A.~Wettig, S.~Yao, K.~Pei, O.~Press, and K.~Narasimhan, ``SWE-bench: Can language models resolve real-world GitHub issues?'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2024.
 
 \bibitem{xia2024agentless}
-C.~S.~Xia, Y.~Deng, S.~Dunn, and L.~Zhang, ``Agentless: Demystifying LLM-based software engineering agents,'' arXiv:2407.01489, 2024.
+C.~S.~Xia, Y.~Deng, S.~Dunn, and L.~Zhang, ``Agentless: Demystifying LLM-based software engineering agents,'' \emph{Proc. ACM Softw. Eng.}, vol.~2, no.~FSE, 2025. arXiv:2407.01489.
 
 \bibitem{dbt}
-dbt Labs, ``dbt Core,'' 2024. [Online]. Available: \url{https://github.com/dbt-labs/dbt-core}
+dbt Labs, ``dbt Core,'' version 1.12.6, 2026. [Online]. Available: \url{https://github.com/dbt-labs/dbt-core}
 
 \bibitem{gx}
-Great Expectations, ``Great Expectations: Data quality testing,'' 2024. [Online]. Available: \url{https://github.com/great-expectations/great_expectations}
+Great Expectations, ``Great Expectations: Data quality testing.'' [Online]. Available: \url{https://github.com/great-expectations/great_expectations} (accessed Dec. 2026).
 
 \bibitem{abedjan2016detecting}
 Z.~Abedjan \emph{et al.}, ``Detecting data errors: Where are we and what needs to be done?'' \emph{Proc. VLDB Endow.}, vol.~9, no.~12, pp.~993--1004, 2016.
@@ -880,8 +884,11 @@ E.~Rahm and H.~H.~Do, ``Data cleaning: Problems and current approaches,'' \emph{
 \bibitem{polyzotis2018lifecycle}
 N.~Polyzotis, S.~Roy, S.~E.~Whang, and M.~Zinkevich, ``Data lifecycle challenges in production machine learning: A survey,'' \emph{ACM SIGMOD Rec.}, vol.~47, no.~2, pp.~17--28, 2018.
 
+\bibitem{wang2015dataxray}
+X.~Wang, X.~L.~Dong, and A.~Meliou, ``Data X-Ray: A diagnostic tool for data errors,'' in \emph{Proc. ACM SIGMOD Int. Conf. Manage. Data}, 2015, doi: 10.1145/2723372.2750549.
+
 \bibitem{elementary}
-Elementary Data, ``Elementary: dbt-native data observability,'' 2024. [Online]. Available: \url{https://github.com/elementary-data/elementary}
+Elementary Data, ``Elementary: dbt-native data observability,'' dbt package version 0.26.1. [Online]. Available: \url{https://github.com/elementary-data/elementary}
 
 \bibitem{buneman2001why}
 P.~Buneman, S.~Khanna, and W.-C.~Tan, ``Why and where: A characterization of data provenance,'' in \emph{Proc. Int. Conf. Database Theory (ICDT)}, 2001, pp.~316--330.
@@ -913,6 +920,12 @@ M.~Monperrus, ``Automatic software repair: A bibliography,'' \emph{ACM Comput. S
 \bibitem{kephart2003vision}
 J.~O.~Kephart and D.~M.~Chess, ``The vision of autonomic computing,'' \emph{Computer}, vol.~36, no.~1, pp.~41--50, 2003.
 
+\bibitem{narayan2022wrangle}
+A.~Narayan, I.~Chami, L.~Orr, and C.~R\'e, ``Can foundation models wrangle your data?'' \emph{Proc. VLDB Endow.}, vol.~16, no.~4, pp.~738--746, 2022.
+
+\bibitem{zhang2024jellyfish}
+H.~Zhang, Y.~Dong, C.~Xiao, and M.~Oyamada, ``Jellyfish: Instruction-tuning local large language models for data preprocessing,'' in \emph{Proc. Conf. Empirical Methods Natural Lang. Process. (EMNLP)}, 2024, pp.~8754--8782.
+
 \bibitem{raasveldt2019duckdb}
 M.~Raasveldt and H.~M\"uhleisen, ``DuckDB: An embeddable analytical database,'' in \emph{Proc. ACM SIGMOD Int. Conf. Manage. Data}, 2019, pp.~1981--1984.
 
@@ -936,6 +949,9 @@ E.~B.~Wilson, ``Probable inference, the law of succession, and statistical infer
 
 \bibitem{brown2001interval}
 L.~D.~Brown, T.~T.~Cai, and A.~DasGupta, ``Interval estimation for a binomial proportion,'' \emph{Statist. Sci.}, vol.~16, no.~2, pp.~101--133, 2001.
+
+\bibitem{mcnemar1947}
+Q.~McNemar, ``Note on the sampling error of the difference between correlated proportions or percentages,'' \emph{Psychometrika}, vol.~12, no.~2, pp.~153--157, 1947.
 
 \end{thebibliography}
 

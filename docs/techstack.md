@@ -26,7 +26,7 @@
 | Orchestration | Dagster OSS + dagster-dbt | 1.x |
 | Lineage | OpenLineage, sqlglot, NetworkX | latest |
 | Agents | LangGraph + LangChain core | 1.x |
-| LLMs | Gemini (primary), Groq (fallback) | see [Models](#models) |
+| LLMs | Gemini (primary), Groq (fallback), OpenRouter (optional third) | see [Models](#models) |
 | Retrieval | Postgres + pgvector, fastembed | Postgres 17 |
 | App database | SQLAlchemy, psycopg 3, Alembic | 2.x / 3.x / 1.x |
 | API | FastAPI, Uvicorn, Pydantic v2 | latest |
@@ -122,6 +122,7 @@ OpenLineage events are stored as JSONB in Postgres, and the column-level graph i
 | Investigation and patch writing | Gemini 3.5 Flash | Google AI Studio (free tier) |
 | Lightweight steps (classification, summaries) | Gemini 3.1 Flash-Lite | Google AI Studio (free tier) |
 | Fallback when Gemini is rate-limited or down | `openai/gpt-oss-120b` | Groq (free tier). The order is `LLM_PROVIDER_ORDER`; timeouts, deadline and cooldown are `LLM_ATTEMPT_TIMEOUT_SECONDS`, `LLM_CALL_DEADLINE_SECONDS` and `LLM_COOLDOWN_SECONDS` (LH-114) |
+| Third provider, for quota (optional) | `openai/gpt-oss-120b:free` | OpenRouter (free models). The same model as Groq's, so a call that reaches it is answered by the same model (D-117, LH-149). No package: the adapter reuses Groq's over `httpx`. Alternatives: Cerebras or Mistral's free tiers, which would need adapters of their own and serve different models |
 
 Prompts are rendered with **Jinja2** (BSD-3-Clause, in a sandbox) and their front matter is read with **PyYAML** (MIT); both were already installed through other packages and are now declared directly. Alternatives: stdlib `string.Template` (no filters, no undefined-variable control) and a hand-written front-matter parser. PyYAML ships no type hints, so mypy ignores its import rather than adding a stubs package.
 
@@ -233,6 +234,7 @@ The application image runs as an unprivileged user, installs exactly what `uv.lo
 | Neon | 100 CU-hours and 0.5 GB per project; scales to zero after 5 min idle | Under 0.3 GB | Separate projects for production and benchmark; retention policy on lineage events |
 | Gemini API | Flash and Flash-Lite free; per-project limits shown in AI Studio | Development + about 1,500–2,500 calls for the full benchmark | Client-side rate limiter; only public data is sent |
 | Groq | Free with per-model limits (commonly 30 RPM / 1,000 RPD; `openai/gpt-oss-120b` allowed 8,000 tokens per minute, and a single larger request is refused with HTTP 413 (LH-126); the client paces calls to it by tokens per minute, `GROQ_TOKENS_PER_MINUTE` (LH-129)) | Fallback only | Same rate limiter |
+| OpenRouter | Free models (IDs ending `:free`): 20 requests a minute per account, 50 a day, or 1,000 a day once $10 of credit has ever been bought; counted per UTC day | Optional, for the benchmark's quota | `OPENROUTER_REQUESTS_PER_MINUTE` (18) paces calls; no attribution headers are sent |
 | LangSmith | 1 seat, 5,000 traces/month, 14-day retention | A few hundred traces per month | Each developer uses a personal account; tracing off in unit tests; metrics persisted to Postgres |
 | Render | 512 MB web service, spins down after 15 min, ~1 min to wake | Demo API | Warm-up request before demos |
 | Cloudflare Pages | Free static hosting with a monthly build quota | Dashboard | Build only from `main` |
@@ -248,6 +250,7 @@ One shared account per service holds production credentials, stored as GitHub Ac
 | Neon | `DATABASE_URL` |
 | Google AI Studio | `GEMINI_API_KEY` |
 | Groq | `GROQ_API_KEY` |
+| OpenRouter (optional) | `OPENROUTER_API_KEY` |
 | LangSmith | `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` |
 | GitHub App (bot actions) | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_INSTALLATION_ID` |
 | GitHub App (dashboard sign-in) | `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `SESSION_SECRET`, `APPROVER_GITHUB_LOGINS` |
