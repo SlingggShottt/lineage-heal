@@ -38,6 +38,9 @@ class Scope(_Model):
     fix_location: Rate
     patches_produced: int
     patch_pass: Rate
+    # Passing on the first attempt, before any revision (LH-146). Absent from reports scored
+    # before it existed.
+    patch_pass_first: Rate | None = None
     patch_coverage: Rate
     time_median: float | None
     time_p90: float | None
@@ -106,7 +109,24 @@ class BaselineComparison(_Model):
     best_baseline: str
     best_baseline_value: float
     result: Literal["ahead", "tied", "behind"]
-    separated: bool  # the intervals do not overlap, so the gap is not chance
+    # The gap is beyond chance: the paired McNemar test on top-1 gives p < 0.05 (LH-147). Reports
+    # scored before that used non-overlapping Wilson intervals, and have no `p_value`.
+    separated: bool
+    p_value: float | None = None
+
+
+class PairedComparison(_Model):
+    """Two systems compared fault by fault on one yes-or-no outcome (exact McNemar, LH-147)."""
+
+    system_a: str
+    system_b: str
+    scope: str  # `overall` or a fault class
+    metric: Literal["top1", "top3", "patch_coverage"]
+    faults: int  # faults both systems were given
+    only_a: int  # faults where only system A succeeded
+    only_b: int
+    p_value: float | None  # null when no fault separates the two
+    significant: bool  # p < 0.05
 
 
 class Goals(_Model):
@@ -128,3 +148,5 @@ class BenchmarkReport(_Model):
     ignored_seed_results: int
     systems: list[SystemReport]
     goals: Goals | None
+    # Absent from reports scored before LH-147.
+    paired: list[PairedComparison] = []

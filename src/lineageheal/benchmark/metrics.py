@@ -10,6 +10,9 @@ report can be regenerated at any time and two people get the same numbers. The r
 - A diagnosis is right when a ranked node is in the case's accepted set (`expected.accepted`).
 - Time is the system's own seconds plus its sandbox seconds; building the scenario is overhead.
 - Rates carry a Wilson 95% interval, because a class has only about a dozen faults.
+- Every system answers the same faults, so two systems are compared on each fault they were both
+  given (a pair), with the exact McNemar test on the faults where only one of them succeeded.
+  Overlapping intervals ignore that pairing and miss real differences.
 """
 
 from __future__ import annotations
@@ -24,7 +27,12 @@ from lineageheal.benchmark.spec import FaultCase
 from lineageheal.core.errors import BenchmarkError
 
 FAULT_CLASSES = ("schema_drift", "nulls", "duplicates", "unit_change", "late_data")
+# The yes-or-no outcomes per fault that two systems are compared on. A patch is compared through
+# coverage (a passing patch on a fault a dbt change can fix), because the pass rate's denominator
+# is each system's own patches and so is not a pairing of the same faults.
+PAIRED_METRICS = ("top1", "top3", "patch_coverage")
 Z_95 = 1.96
+ALPHA = 0.05
 
 
 @dataclass(frozen=True)
@@ -53,6 +61,21 @@ def rate(hits: int, total: int) -> Rate:
     return Rate(hits, total, max(0.0, centre - margin), min(1.0, centre + margin))
 
 
+def mcnemar_p(only_a: int, only_b: int) -> float | None:
+    """Two-sided exact McNemar p-value from the discordant pairs, or None when there are none.
+
+    Under no difference, each fault on which exactly one system succeeded is equally likely to
+    favour either, so the count favouring one is binomial with p = 1/2.
+    """
+    if only_a < 0 or only_b < 0:
+        raise ValueError("counts cannot be negative")
+    n = only_a + only_b
+    if n == 0:
+        return None
+    tail: float = sum(math.comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
 def percentile(values: Sequence[float], q: float) -> float | None:
     """The nearest-rank percentile (`q` in 0 to 1), or None for no values."""
     if not values:
@@ -73,6 +96,9 @@ class Scope:
     fix_location: Rate
     patches_produced: int
     patch_pass: Rate  # passing patches over patches produced (FR-BEN-04)
+    # Patches that passed with no revision from sandbox feedback, over patches produced: the
+    # baselines get one attempt and LineageHeal may revise, so this compares like with like.
+    patch_pass_first: Rate
     patch_coverage: Rate  # passing patches over faults whose fix belongs in dbt
     time_median: float | None
     time_p90: float | None
@@ -96,6 +122,25 @@ class HeldoutRow:
 
 
 @dataclass(frozen=True)
+class Paired:
+    """Two systems compared fault by fault on one yes-or-no outcome."""
+
+    system_a: str
+    system_b: str
+    scope: str  # `overall` or a fault class
+    metric: str  # one of PAIRED_METRICS
+    faults: int  # faults both systems were given
+    only_a: int  # faults where only system A succeeded
+    only_b: int
+    p_value: float | None  # exact McNemar; None when no fault separates them
+
+    @property
+    def significant(self) -> bool:
+        """Whether the difference is beyond chance at the 5% level."""
+        return self.p_value is not None and self.p_value < ALPHA
+
+
+@dataclass(frozen=True)
 class SystemMetrics:
     """Everything reported for one system."""
 
@@ -113,6 +158,18 @@ class Metrics:
     ignored_seed_results: int = 0
     test_cases: int = 0
     notes: tuple[str, ...] = field(default_factory=tuple)
+    paired: tuple[Paired, ...] = ()
+
+    def pair(self, a: str, b: str, scope: str, metric: str) -> Paired | None:
+        """The comparison of `a` with `b`, oriented so `only_a` counts `a`'s wins."""
+        for p in self.paired:
+            if (p.scope, p.metric) != (scope, metric):
+                continue
+            if (p.system_a, p.system_b) == (a, b):
+                return p
+            if (p.system_a, p.system_b) == (b, a):
+                return Paired(a, b, scope, metric, p.faults, p.only_b, p.only_a, p.p_value)
+        return None
 
 
 def compute_metrics(
@@ -158,7 +215,57 @@ def compute_metrics(
         systems,
         ignored_seed_results=sum(1 for r in results if r.split == "seed"),
         test_cases=len({r.case_id for r in scored}),
+        paired=_paired(scored, cases, names),
     )
+
+
+def _outcomes(result: CaseResult, case: FaultCase) -> dict[str, bool]:
+    """One fault's yes-or-no outcomes for one system; a crash fails all of them."""
+    d = result.diagnosis
+    if d is None:
+        return dict.fromkeys(PAIRED_METRICS, False)
+    ranked, accepted = d.root_causes, case.expected.accepted
+    return {
+        "top1": bool(ranked[:1]) and ranked[0] in accepted,
+        "top3": any(node in accepted for node in ranked[:3]),
+        "patch_coverage": d.patch is not None
+        and bool(d.sandbox_passed)
+        and case.expected.fix_location == "dbt",
+    }
+
+
+def _paired(
+    scored: Sequence[CaseResult], cases: Mapping[str, FaultCase], names: Sequence[str]
+) -> tuple[Paired, ...]:
+    by_system: dict[str, dict[str, dict[str, bool]]] = {n: {} for n in names}
+    classes: dict[str, str] = {}
+    for r in scored:
+        if r.status == "scenario_failed":
+            continue
+        by_system[r.system][r.case_id] = _outcomes(r, cases[r.case_id])
+        classes[r.case_id] = r.fault_class
+    pairs: list[Paired] = []
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            common = sorted(set(by_system[a]) & set(by_system[b]))
+            scopes = {"overall": common} | {
+                c: [f for f in common if classes[f] == c]
+                for c in FAULT_CLASSES
+                if any(classes[f] == c for f in common)
+            }
+            for scope, faults in scopes.items():
+                for metric in PAIRED_METRICS:
+                    only_a = sum(
+                        by_system[a][f][metric] and not by_system[b][f][metric] for f in faults
+                    )
+                    only_b = sum(
+                        by_system[b][f][metric] and not by_system[a][f][metric] for f in faults
+                    )
+                    pairs.append(
+                        Paired(a, b, scope, metric, len(faults), only_a, only_b,
+                               mcnemar_p(only_a, only_b))
+                    )  # fmt: skip
+    return tuple(pairs)
 
 
 def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Scope:
@@ -174,6 +281,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
         fix += r.diagnosis.fix_location == cases[r.case_id].expected.fix_location
     patched = [r.diagnosis for r in answered if r.diagnosis and r.diagnosis.patch is not None]
     passing = sum(1 for d in patched if d.sandbox_passed)
+    first = sum(1 for d in patched if d.sandbox_passed and d.patch_attempts <= 1)
     dbt_faults = sum(1 for r in attempted if cases[r.case_id].expected.fix_location == "dbt")
     # Coverage counts a passing patch only on a fault a dbt change can fix, so it is a share.
     covered = sum(
@@ -197,6 +305,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
         fix_location=rate(fix, len(attempted)),
         patches_produced=len(patched),
         patch_pass=rate(passing, len(patched)),
+        patch_pass_first=rate(first, len(patched)),
         patch_coverage=rate(covered, dbt_faults),
         time_median=statistics.median(times) if times else None,
         time_p90=percentile(times, 0.9),

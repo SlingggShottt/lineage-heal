@@ -22,6 +22,7 @@ from lineageheal.benchmark.report import (
 from lineageheal.benchmark.results import ResultStore
 from lineageheal.benchmark.spec import FaultCase
 from lineageheal.cli import app
+from lineageheal.core.benchmark_report import BenchmarkReport
 
 ROOT = Path(__file__).parents[3]
 CASES = {
@@ -106,6 +107,7 @@ def test_the_markdown_has_the_overall_and_per_class_tables_with_intervals() -> N
     assert "none produced" in markdown  # the plain-LLM system made no patches here
     assert "## Top-1 root-cause accuracy by fault class" in markdown
     assert "## Patches passing the sandbox by fault class" in markdown
+    assert "## Patches passing on the first attempt by fault class" in markdown
 
 
 def test_the_goals_compare_lineageheal_with_the_best_baseline_class_by_class() -> None:
@@ -118,6 +120,38 @@ def test_the_goals_compare_lineageheal_with_the_best_baseline_class_by_class() -
     assert classes
     assert {row["result"] for row in classes.values()} <= {"ahead", "tied"}
     assert any(row["result"] == "ahead" for row in classes.values())
+
+
+def test_a_gap_is_beyond_chance_on_the_paired_test_not_on_intervals() -> None:
+    report = build(two_systems())
+
+    overall = next(
+        p
+        for p in report["paired"]  # type: ignore[attr-defined]
+        if p["scope"] == "overall" and p["metric"] == "top1"
+    )
+    # LineageHeal is right on all 20 faults and the plain LLM on every second one, so the plain
+    # LLM never wins a fault alone: 10 against 0 is p = 2 / 2**10.
+    assert (overall["system_a"], overall["system_b"]) == ("lineageheal", "plain-llm")
+    assert (overall["faults"], overall["only_a"], overall["only_b"]) == (20, 10, 0)
+    assert overall["p_value"] == pytest.approx(2 / 2**10)
+    assert overall["significant"] is True
+    for row in report["goals"]["g4_by_class"].values():  # type: ignore[index]
+        assert row["separated"] == (row["p_value"] is not None and row["p_value"] < 0.05)
+    markdown = render_markdown(report)
+    assert "## Paired comparisons, overall" in markdown
+    assert "| lineageheal vs plain-llm | Top-1 | 20 | 10 | 0 | 0.002 * |" in markdown
+    assert "McNemar p" in markdown
+
+
+def test_the_report_fits_the_schema_the_api_serves_and_old_reports_still_do() -> None:
+    report = build(two_systems())
+
+    parsed = BenchmarkReport.model_validate(report)
+    assert parsed.paired
+    assert parsed.paired[0].metric == "top1"
+    old = {key: value for key, value in report.items() if key != "paired"}
+    assert BenchmarkReport.model_validate(old).paired == []
 
 
 def test_goals_are_left_out_when_lineageheal_was_not_run() -> None:

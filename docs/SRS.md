@@ -189,7 +189,7 @@ All requirements are mandatory unless marked **(S)** for "should".
 | FR-INV-02 | The Investigator shall use only read-only tools: lineage queries, raw file schemas, schema comparison, column profiles, day-over-day comparison, row samples, model SQL, test failure details, ingestion log, corporate actions and calendars. | I |
 | FR-INV-03 | The Investigator shall retrieve the most similar past incidents and runbooks. | T |
 | FR-INV-04 | The Investigator shall output: root-cause node, fault class, explanation, evidence list, confidence, and up to three ranked alternative hypotheses. | T |
-| FR-INV-05 | Each investigation shall respect configurable limits on LLM calls and wall-clock time; when exceeded, the incident is marked unresolved with partial findings. | T |
+| FR-INV-05 | Each investigation shall respect configurable limits on LLM calls and on its own elapsed time, excluding time spent waiting for a provider's rate limits; when exceeded, the incident is marked unresolved with partial findings. | T |
 | FR-INV-06 | The Investigator shall decide whether the fix belongs inside or outside the dbt project. | T |
 
 #### 3.2.7 Fixing (FR-FIX)
