@@ -13,7 +13,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from lineageheal.benchmark.metrics import FAULT_CLASSES, Metrics, Rate, Scope, SystemMetrics
+from lineageheal.benchmark.metrics import (
+    FAULT_CLASSES,
+    Metrics,
+    Paired,
+    Rate,
+    Scope,
+    SystemMetrics,
+)
 
 LINEAGEHEAL = "lineageheal"
 # PRD goals G1 and G3 (the lower end of "70 to 80%"), and NFR-PERF-01's required and target
@@ -40,6 +47,7 @@ def build_report(
         "ignored_seed_results": metrics.ignored_seed_results,
         "systems": [_system(s) for s in metrics.systems],
         "goals": _goals(metrics),
+        "paired": [_paired(p) for p in metrics.paired],
     }
 
 
@@ -64,6 +72,10 @@ def _scope(s: Scope) -> dict[str, Any]:
     for key in ("top1", "top3", "fix_location", "patch_pass", "patch_pass_first", "patch_coverage"):
         data[key] = _rate(getattr(s, key))
     return data
+
+
+def _paired(p: Paired) -> dict[str, Any]:
+    return asdict(p) | {"significant": p.significant}
 
 
 def _system(s: SystemMetrics) -> dict[str, Any]:
@@ -98,17 +110,16 @@ def _goals(metrics: Metrics) -> dict[str, Any] | None:
         best_name, best = max(scored, key=lambda pair: pair[1].value or 0.0)
         mine = scope.top1.value
         theirs = best.value or 0.0
+        paired = metrics.pair(LINEAGEHEAL, best_name, name, "top1")
         classes[name] = {
             "lineageheal": mine,
             "best_baseline": best_name,
             "best_baseline_value": theirs,
             "result": "ahead" if mine > theirs else "tied" if mine == theirs else "behind",
-            # Intervals that do not overlap are the evidence that a gap is not chance.
-            "separated": bool(
-                scope.top1.low is not None
-                and best.high is not None
-                and (scope.top1.low > best.high or (scope.top1.high or 0) < (best.low or 0))
-            ),
+            # Both answered the same faults, so the paired test is the evidence that a gap is
+            # not chance; overlapping intervals would ignore the pairing.
+            "separated": paired is not None and paired.significant,
+            "p_value": None if paired is None else paired.p_value,
         }
     return {
         "g1_accuracy": {"value": ours.overall.top1.value, "goal": ACCURACY_GOAL,
@@ -176,6 +187,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines += [f"## {title}", "", _class_table(systems, key), ""]
     if report["goals"]:
         lines += ["## Goals", "", _goals_text(report["goals"]), ""]
+    if report.get("paired"):
+        lines += ["## Paired comparisons, overall", "", _paired_table(report["paired"]), ""]
     if any(s["heldout"] for s in systems):
         lines += ["## Held-out replay: NSE, July 2024", "", _heldout_table(systems), ""]
     lines += [_NOTES]
@@ -186,6 +199,9 @@ _NOTES = """## How to read this
 
 - A diagnosis is right when a ranked root-cause node is in the fault's accepted set. Top-1 looks at
   the first, top-3 at the first three. Rates show a 95% Wilson interval in brackets.
+- Every system answers the same faults, so two systems are compared fault by fault: the exact
+  McNemar test uses only the faults where one succeeded and the other did not, and * marks
+  p < 0.05. The goals call a gap beyond chance on that test, per fault class.
 - Only the test split is scored. A fault whose sandbox could not be built is left out for every
   system; a system that crashed counts as a miss.
 - Patches passing is passing patches over patches produced; the sandbox must fix every check that
@@ -264,9 +280,35 @@ def _goals_text(goals: dict[str, Any]) -> str:
         lines.append(
             f"  - {fault_class}: {row['result']} "
             f"({row['lineageheal'] * 100:.0f}% against {row['best_baseline_value'] * 100:.0f}% "
-            f"for {row['best_baseline']}; {gap})"
+            f"for {row['best_baseline']}; {gap}{_p(row.get('p_value'))})"
         )
     return "\n".join(lines)
+
+
+def _p(value: float | None) -> str:
+    if value is None:
+        return ""
+    return ", McNemar p < 0.001" if value < 0.001 else f", McNemar p = {value:.3f}"
+
+
+_METRIC_NAMES = {"top1": "Top-1", "top3": "Top-3", "patch_coverage": "Patch coverage"}
+
+
+def _paired_table(paired: list[dict[str, Any]]) -> str:
+    rows = [
+        "| Systems (A vs B) | Outcome | Faults | Only A | Only B | McNemar p |",
+        "|---|---|---|---|---|---|",
+    ]
+    for p in paired:
+        if p["scope"] != "overall":
+            continue
+        value = p["p_value"]
+        shown = "n/a" if value is None else ("< 0.001" if value < 0.001 else f"{value:.3f}")
+        rows.append(
+            f"| {p['system_a']} vs {p['system_b']} | {_METRIC_NAMES[p['metric']]} | {p['faults']} "
+            f"| {p['only_a']} | {p['only_b']} | {shown}{' *' if p['significant'] else ''} |"
+        )
+    return "\n".join(rows)
 
 
 def _heldout_table(systems: list[dict[str, Any]]) -> str:

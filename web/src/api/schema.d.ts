@@ -405,6 +405,8 @@ export interface components {
             best_baseline_value: number;
             /** Lineageheal */
             lineageheal: number;
+            /** P Value */
+            p_value?: number | null;
             /**
              * Result
              * @enum {string}
@@ -424,6 +426,11 @@ export interface components {
             /** Ignored Seed Results */
             ignored_seed_results: number;
             manifest: components["schemas"]["ReportManifest"];
+            /**
+             * Paired
+             * @default []
+             */
+            paired: components["schemas"]["PairedComparison"][];
             /** Run Id */
             run_id: string;
             /** Systems */
@@ -938,6 +945,33 @@ export interface components {
             offset: number;
             /** Total */
             total: number;
+        };
+        /**
+         * PairedComparison
+         * @description Two systems compared fault by fault on one yes-or-no outcome (exact McNemar, LH-147).
+         */
+        PairedComparison: {
+            /** Faults */
+            faults: number;
+            /**
+             * Metric
+             * @enum {string}
+             */
+            metric: "top1" | "top3" | "patch_coverage";
+            /** Only A */
+            only_a: number;
+            /** Only B */
+            only_b: number;
+            /** P Value */
+            p_value: number | null;
+            /** Scope */
+            scope: string;
+            /** Significant */
+            significant: boolean;
+            /** System A */
+            system_a: string;
+            /** System B */
+            system_b: string;
         };
         /**
          * Problem

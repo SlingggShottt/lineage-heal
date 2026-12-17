@@ -180,7 +180,8 @@ def _by_class(report: BenchmarkReport, systems: list[SystemReport]) -> str:
         r"\begin{table*}[t]",
         r"\centering",
         r"\caption{Benchmark Results by Fault Class (Percent, Wilson 95\% Intervals in Brackets)."
-        r" $^\dagger$: LineageHeal's Lead Over the Best Baseline Is Beyond Chance."
+        r" $^\dagger$: LineageHeal's Top-1 Lead Over the Best Baseline Is Beyond Chance"
+        r" (Paired Exact McNemar Test, $p < 0.05$)."
         r" Pass Rates Are Over Patches Produced; First Attempt Counts Only Patches That Passed"
         r" Without a Revision}",
         r"\label{tab:benchclass}",

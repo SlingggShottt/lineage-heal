@@ -113,9 +113,11 @@ const REPORT: Report = {
         best_baseline_value: 0.4,
         result: "ahead",
         separated: true,
+        p_value: 0.0078,
       },
     },
   },
+  paired: [],
 };
 
 const OLDER: Report = { ...REPORT, run_id: "r1", generated_at: "2026-12-01T10:00:00+00:00" };
@@ -200,7 +202,7 @@ describe("the benchmark screen", () => {
     expect(goals).toHaveTextContent("Met");
     expect(goals).toHaveTextContent("95 s against a target of 5.0 min and a limit of 10.0 min");
     expect(goals).toHaveTextContent(
-      "Schema drift: ahead, 100% against 40% for the rule-based baseline, beyond chance",
+      "Schema drift: ahead, 100% against 40% for the rule-based baseline, beyond chance (paired test, p = 0.008)",
     );
   });
 

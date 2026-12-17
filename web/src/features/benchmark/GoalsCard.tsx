@@ -66,7 +66,8 @@ export function GoalsCard({ goals }: { goals: Goals | null }) {
                 {faultClassLabel(name)}: {BASELINE_RESULT_LABELS[c.result].toLowerCase()},{" "}
                 {percent(c.lineageheal)} against {percent(c.best_baseline_value)} for the{" "}
                 {systemLabel(c.best_baseline).toLowerCase()}
-                {c.separated ? ", beyond chance" : ", within chance (the intervals overlap)"}
+                {c.separated ? ", beyond chance" : ", within chance"}
+                {pValue(c.p_value)}
               </li>
             ))}
           </ul>
@@ -74,4 +75,10 @@ export function GoalsCard({ goals }: { goals: Goals | null }) {
       </div>
     </div>
   );
+}
+
+/** The paired test's p-value in words, or nothing for a report scored before it existed. */
+function pValue(p: number | null | undefined): string {
+  if (p === null || p === undefined) return "";
+  return p < 0.001 ? " (paired test, p < 0.001)" : ` (paired test, p = ${p.toFixed(3)})`;
 }
