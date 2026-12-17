@@ -23,7 +23,9 @@ import structlog
 
 from lineageheal.agents.detector.classify import Verdict
 from lineageheal.agents.detector.grouping import SignalGroup
+from lineageheal.agents.investigator.anchor import anchor
 from lineageheal.agents.investigator.models import (
+    MAX_ALTERNATIVES,
     Budget,
     Conclusion,
     Evidence,
@@ -270,8 +272,27 @@ class Investigator:
             location = "external"
             run.notes.append("Set the fix location to external: no dbt change brings back a file")
         alternatives = [a for a in conclusion.alternatives if a.node in known]
+        node = conclusion.root_cause_node
+        anchored = anchor(
+            self._lineage,
+            node,
+            fault_class=conclusion.fault_class,
+            feeds_examined=_feeds_examined(run.evidence),
+        )
+        if anchored is not None and anchored != node:
+            run.notes.append(f"Moved the root cause from {node} to the raw node {anchored}")
+            kept = Hypothesis(
+                node=node,
+                fault_class=conclusion.fault_class,
+                explanation="Where the model placed the fault, before it was moved to raw.",
+                confidence=confidence,
+            )
+            others = [a for a in alternatives if a.node not in (node, anchored)]
+            alternatives = [kept, *others][:MAX_ALTERNATIVES]
+            node = anchored
         return conclusion.model_copy(
             update={
+                "root_cause_node": node,
                 "evidence_ids": cited,
                 "confidence": confidence,
                 "fix_location": location,
@@ -281,11 +302,24 @@ class Investigator:
 
     def _exhausted(self, run: _Run, reason: str) -> Investigation:
         run.notes.append(f"Stopped early: {reason}")
+        partial = run.leading
+        if partial is not None:
+            moved = anchor(
+                self._lineage,
+                partial.node,
+                fault_class=partial.fault_class,
+                feeds_examined=_feeds_examined(run.evidence),
+            )
+            if moved is not None and moved != partial.node:
+                run.notes.append(
+                    f"Moved the best guess from {partial.node} to the raw node {moved}"
+                )
+                partial = partial.model_copy(update={"node": moved})
         return run.finish(
             InvestigationStatus.BUDGET_EXHAUSTED,
             self._clock(),
             conclusion=None,
-            partial=run.leading,
+            partial=partial,
         )
 
 
@@ -338,6 +372,16 @@ class _Run:
             output_tokens=self.output_tokens,
             notes=self.notes,
         )
+
+
+def _feeds_examined(evidence: list[Evidence]) -> set[tuple[str, str]]:
+    """The `(source, dataset)` pairs the tools were asked about."""
+    return {
+        (str(e.arguments["source"]), str(e.arguments["dataset"]))
+        for e in evidence
+        if isinstance(e.arguments.get("source"), str)
+        and isinstance(e.arguments.get("dataset"), str)
+    }
 
 
 def _supporting(evidence: list[Evidence], node: str) -> int:

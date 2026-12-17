@@ -243,7 +243,10 @@ def _fix_location(incident: StoredIncident | None) -> Any:
     if incident is None or incident.root_cause is None:
         return None
     location = incident.root_cause.get("fix_location")
-    return location if location in ("dbt", "outside_dbt") else None
+    # The Investigator says `external` where the specifications say `outside_dbt` (LH-150).
+    return {"dbt": "dbt", "external": "outside_dbt", "outside_dbt": "outside_dbt"}.get(
+        str(location)
+    )
 
 
 def _notes(incidents: list[StoredIncident]) -> str:
