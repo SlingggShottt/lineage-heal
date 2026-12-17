@@ -13,7 +13,11 @@ from lineageheal.llm.tokens import OUTPUT_RESERVE_TOKENS
 
 def settings(**keys: SecretStr) -> Settings:
     # Explicit None for both keys, and no .env file, so a developer's real keys never reach a test.
-    values: dict[str, SecretStr | None] = {"gemini_api_key": None, "groq_api_key": None}
+    values: dict[str, SecretStr | None] = {
+        "gemini_api_key": None,
+        "groq_api_key": None,
+        "openrouter_api_key": None,
+    }
     values.update(keys)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
@@ -49,6 +53,7 @@ def both(**extra: str | float) -> Settings:
         _env_file=None,
         gemini_api_key=SecretStr("g"),
         groq_api_key=SecretStr("q"),
+        openrouter_api_key=None,
         **extra,
     )
 
@@ -60,7 +65,12 @@ def test_the_provider_order_setting_puts_groq_first() -> None:
 
 
 def test_a_provider_without_a_key_is_left_out_whatever_the_order() -> None:
-    only_gemini = Settings(_env_file=None, gemini_api_key=SecretStr("g"), groq_api_key=None)  # type: ignore[arg-type]
+    only_gemini = Settings(  # type: ignore[arg-type]
+        _env_file=None,
+        gemini_api_key=SecretStr("g"),
+        groq_api_key=None,
+        openrouter_api_key=None,
+    )
 
     endpoints = build_endpoints(
         only_gemini.model_copy(update={"llm_provider_order": "groq,gemini"})
@@ -116,3 +126,36 @@ def test_a_fixer_prompt_at_its_budget_fits_in_a_minute_of_groq_with_room_for_the
     needed = defaults.fixer_max_prompt_tokens + OUTPUT_RESERVE_TOKENS
 
     assert needed <= defaults.groq_tokens_per_minute
+
+
+def test_openrouter_is_the_third_provider_and_serves_the_free_variant_of_groqs_model() -> None:
+    endpoints = build_endpoints(
+        settings(
+            gemini_api_key=SecretStr("g"),
+            groq_api_key=SecretStr("q"),
+            openrouter_api_key=SecretStr("o"),
+        )
+    )
+
+    assert [e.provider.name for e in endpoints] == ["gemini", "groq", "openrouter"]
+    defaults = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert defaults.openrouter_model == f"{defaults.groq_model}:free"
+
+
+def test_openrouter_alone_is_enough_and_the_order_can_put_it_first() -> None:
+    only = build_endpoints(settings(openrouter_api_key=SecretStr("o")))
+    assert [e.provider.name for e in only] == ["openrouter"]
+
+    first = build_endpoints(
+        settings(
+            groq_api_key=SecretStr("q"),
+            openrouter_api_key=SecretStr("o"),
+            llm_provider_order="openrouter,groq",  # type: ignore[arg-type]
+        )
+    )
+    assert [e.provider.name for e in first] == ["openrouter", "groq"]
+
+
+def test_no_keys_names_every_provider_variable() -> None:
+    with pytest.raises(ConfigurationError, match="OPENROUTER_API_KEY"):
+        build_client(settings())
