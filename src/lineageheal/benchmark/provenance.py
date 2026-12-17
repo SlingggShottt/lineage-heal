@@ -34,6 +34,7 @@ def build_manifest(
             "gemini": settings.gemini_model,
             "gemini_light": settings.gemini_light_model,
             "groq": settings.groq_model,
+            "openrouter": settings.openrouter_model,
             "embedding": settings.embedding_model,
         },
         "temperature": 0,
