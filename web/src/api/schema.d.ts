@@ -1145,6 +1145,7 @@ export interface components {
             fix_location: components["schemas"]["Rate"];
             patch_coverage: components["schemas"]["Rate"];
             patch_pass: components["schemas"]["Rate"];
+            patch_pass_first?: components["schemas"]["Rate"] | null;
             /** Patches Produced */
             patches_produced: number;
             /** Scenario Failed */

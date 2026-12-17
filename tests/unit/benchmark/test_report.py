@@ -106,6 +106,7 @@ def test_the_markdown_has_the_overall_and_per_class_tables_with_intervals() -> N
     assert "none produced" in markdown  # the plain-LLM system made no patches here
     assert "## Top-1 root-cause accuracy by fault class" in markdown
     assert "## Patches passing the sandbox by fault class" in markdown
+    assert "## Patches passing on the first attempt by fault class" in markdown
 
 
 def test_the_goals_compare_lineageheal_with_the_best_baseline_class_by_class() -> None:

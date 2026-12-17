@@ -61,7 +61,7 @@ def _rate(r: Rate) -> dict[str, Any]:
 
 def _scope(s: Scope) -> dict[str, Any]:
     data = asdict(s)
-    for key in ("top1", "top3", "fix_location", "patch_pass", "patch_coverage"):
+    for key in ("top1", "top3", "fix_location", "patch_pass", "patch_pass_first", "patch_coverage"):
         data[key] = _rate(getattr(s, key))
     return data
 
@@ -171,6 +171,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         ("Top-1 root-cause accuracy by fault class", "top1"),
         ("Top-3 root-cause accuracy by fault class", "top3"),
         ("Patches passing the sandbox by fault class", "patch_pass"),
+        ("Patches passing on the first attempt by fault class", "patch_pass_first"),
     ):
         lines += [f"## {title}", "", _class_table(systems, key), ""]
     if report["goals"]:
@@ -188,22 +189,24 @@ _NOTES = """## How to read this
 - Only the test split is scored. A fault whose sandbox could not be built is left out for every
   system; a system that crashed counts as a miss.
 - Patches passing is passing patches over patches produced; the sandbox must fix every check that
-  failed and break nothing that passed. Time is the system's own time plus its sandbox time, from
+  failed and break nothing that passed. First attempt counts only patches that passed with no
+  revision from sandbox feedback, so a system allowed to revise is compared fairly with one that is
+  not. Time is the system's own time plus its sandbox time, from
   detection to a verified patch or diagnosis, and does not include building the scenario or the
   quota wait, the mean time its model calls were held back for a provider's rate limits."""
 
 
 def _overall_table(systems: list[dict[str, Any]]) -> str:
     rows = [
-        "| System | Top-1 | Top-3 | Fix location | Patches passing | Median time | p90 time "
-        "| Quota wait | LLM calls | Tokens | Faults | Crashed | Not built |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| System | Top-1 | Top-3 | Fix location | Patches passing | First attempt | Median time "
+        "| p90 time | Quota wait | LLM calls | Tokens | Faults | Crashed | Not built |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in systems:
         o = s["overall"]
         rows.append(
             f"| {s['name']} | {pct(o['top1'])} | {pct(o['top3'])} | {pct(o['fix_location'])} "
-            f"| {_patches(o)} | {duration(o['time_median'])} "
+            f"| {_patches(o)} | {_first(o)} | {duration(o['time_median'])} "
             f"| {duration(o['time_p90'])} | {duration(o.get('waited_mean'))} "
             f"| {_number(o['calls_mean'])} "
             f"| {_number(o['tokens_mean'], 0)} | {o['attempted']} | {o['errored']} "
@@ -218,6 +221,11 @@ def _patches(scope: dict[str, Any]) -> str:
     return f"{pct(scope['patch_pass'])} of {scope['patches_produced']}"
 
 
+def _first(scope: dict[str, Any]) -> str:
+    first = scope.get("patch_pass_first")
+    return "n/a" if first is None or not scope["patches_produced"] else pct(first)
+
+
 def _class_table(systems: list[dict[str, Any]], key: str) -> str:
     rows = [
         "| Fault class | " + " | ".join(s["name"] for s in systems) + " |",
@@ -225,7 +233,9 @@ def _class_table(systems: list[dict[str, Any]], key: str) -> str:
     ]
     for fault_class in FAULT_CLASSES:
         cells = [
-            pct(s["by_class"][fault_class][key]) if fault_class in s["by_class"] else "n/a"
+            pct(s["by_class"][fault_class][key])
+            if s["by_class"].get(fault_class, {}).get(key) is not None
+            else "n/a"
             for s in systems
         ]
         rows.append(f"| {fault_class} | " + " | ".join(cells) + " |")

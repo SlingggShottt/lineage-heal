@@ -2155,6 +2155,16 @@
           "patch_pass": {
             "$ref": "#/components/schemas/Rate"
           },
+          "patch_pass_first": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "patches_produced": {
             "title": "Patches Produced",
             "type": "integer"

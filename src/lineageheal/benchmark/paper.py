@@ -138,6 +138,7 @@ def _overall(report: BenchmarkReport, systems: list[SystemReport]) -> str:
         ("Fix location", lambda o: _cell(o.fix_location)),
         ("Patches produced", lambda o: str(o.patches_produced)),
         ("Patch pass rate", lambda o: _cell(o.patch_pass)),
+        ("First-attempt pass rate", lambda o: _first(o)),
         ("Patch coverage", lambda o: _cell(o.patch_coverage)),
         ("Median / p90 time (s)", lambda o: f"{_seconds(o.time_median)} / {_seconds(o.time_p90)}"),
         ("Quota wait per fault (s)", lambda o: _seconds(o.waited_mean)),
@@ -180,16 +181,20 @@ def _by_class(report: BenchmarkReport, systems: list[SystemReport]) -> str:
         r"\centering",
         r"\caption{Benchmark Results by Fault Class (Percent, Wilson 95\% Intervals in Brackets)."
         r" $^\dagger$: LineageHeal's Lead Over the Best Baseline Is Beyond Chance."
-        r" Patch Pass Rate Is Over Patches Produced}",
+        r" Pass Rates Are Over Patches Produced; First Attempt Counts Only Patches That Passed"
+        r" Without a Revision}",
         r"\label{tab:benchclass}",
         r"\footnotesize",
         r"\setlength{\tabcolsep}{3pt}",
-        r"\begin{tabular}{@{}l" + "c" * count + "c" * count + "@{}}",
+        r"\begin{tabular}{@{}l" + "c" * (3 * count) + "@{}}",
         r"\toprule",
         rf" & \multicolumn{{{count}}}{{c}}{{Acc@1}} & \multicolumn{{{count}}}{{c}}"
-        r"{Patch pass rate} \\",
-        rf"\cmidrule(lr){{2-{count + 1}}}\cmidrule(l){{{count + 2}-{2 * count + 1}}}",
-        "Fault class (faults) & " + " & ".join(_label(s) for s in [*systems, *systems]) + r" \\",
+        rf"{{Patch pass rate}} & \multicolumn{{{count}}}{{c}}{{First-attempt pass rate}} \\",
+        rf"\cmidrule(lr){{2-{count + 1}}}\cmidrule(lr){{{count + 2}-{2 * count + 1}}}"
+        rf"\cmidrule(l){{{2 * count + 2}-{3 * count + 1}}}",
+        "Fault class (faults) & "
+        + " & ".join(_label(s) for s in [*systems, *systems, *systems])
+        + r" \\",
         r"\midrule",
     ]
     for fault_class in FAULT_CLASSES:
@@ -203,8 +208,9 @@ def _by_class(report: BenchmarkReport, systems: list[SystemReport]) -> str:
             for s, scope in zip(systems, scopes, strict=True)
         ]
         patches = [DASH if scope is None else _cell(scope.patch_pass) for scope in scopes]
+        first = [DASH if scope is None else _first(scope) for scope in scopes]
         label = _CLASS_LABELS.get(fault_class, latex(fault_class))
-        lines.append(f"{label} ({faults}) & " + " & ".join([*accuracy, *patches]) + r" \\")
+        lines.append(f"{label} ({faults}) & " + " & ".join([*accuracy, *patches, *first]) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}"]
     return "\n".join(lines) + "\n"
 
@@ -248,6 +254,11 @@ def _share(rate: Rate) -> str:
     if rate.value is None or rate.low is None or rate.high is None:
         return "no measured share"
     return f"{rate.value * 100:.0f}\\% (95\\% CI {rate.low * 100:.0f}--{rate.high * 100:.0f}\\%)"
+
+
+def _first(scope: Scope) -> str:
+    """The first-attempt pass rate, or a dash in a report scored before it existed."""
+    return DASH if scope.patch_pass_first is None else _cell(scope.patch_pass_first)
 
 
 def _seconds(value: float | None) -> str:

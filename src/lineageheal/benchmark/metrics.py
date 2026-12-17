@@ -73,6 +73,9 @@ class Scope:
     fix_location: Rate
     patches_produced: int
     patch_pass: Rate  # passing patches over patches produced (FR-BEN-04)
+    # Patches that passed with no revision from sandbox feedback, over patches produced: the
+    # baselines get one attempt and LineageHeal may revise, so this compares like with like.
+    patch_pass_first: Rate
     patch_coverage: Rate  # passing patches over faults whose fix belongs in dbt
     time_median: float | None
     time_p90: float | None
@@ -174,6 +177,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
         fix += r.diagnosis.fix_location == cases[r.case_id].expected.fix_location
     patched = [r.diagnosis for r in answered if r.diagnosis and r.diagnosis.patch is not None]
     passing = sum(1 for d in patched if d.sandbox_passed)
+    first = sum(1 for d in patched if d.sandbox_passed and d.patch_attempts <= 1)
     dbt_faults = sum(1 for r in attempted if cases[r.case_id].expected.fix_location == "dbt")
     # Coverage counts a passing patch only on a fault a dbt change can fix, so it is a share.
     covered = sum(
@@ -197,6 +201,7 @@ def _scope(results: Sequence[CaseResult], cases: Mapping[str, FaultCase]) -> Sco
         fix_location=rate(fix, len(attempted)),
         patches_produced=len(patched),
         patch_pass=rate(passing, len(patched)),
+        patch_pass_first=rate(first, len(patched)),
         patch_coverage=rate(covered, dbt_faults),
         time_median=statistics.median(times) if times else None,
         time_p90=percentile(times, 0.9),
